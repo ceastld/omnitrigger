@@ -95,6 +95,7 @@ const SHORTCUTS: &[[&str; 3]] = &[
         "Alt+Enter",
         "选中最大绝对差对应的原始数据行",
     ],
+    ["文本差异表", "Alt+Enter", "选中本页第一条结果对应的输入行"],
     [
         "JSON 按键对比表",
         "Alt+Enter",

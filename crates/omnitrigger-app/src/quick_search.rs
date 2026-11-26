@@ -5321,6 +5321,22 @@ impl QuickSearch {
             let offset = term.as_ptr().addr().checked_sub(query.as_ptr().addr())?;
             return Some(offset + range.start..offset + range.end);
         }
+        if scope == Scope::TextTools {
+            let right = match column {
+                2 => false,
+                3 => true,
+                1 | 4 => table.data_cell(row, 2)?.is_empty(),
+                _ => return None,
+            };
+            let ordinal = table
+                .data_cell(row, if right { 3 } else { 2 })?
+                .parse()
+                .ok()?;
+            let line = table.data_cell(row, 4)?;
+            let range = text_tools::text_diff_line_source_range(term, ordinal, line, right)?;
+            let offset = term.as_ptr().addr().checked_sub(query.as_ptr().addr())?;
+            return Some(offset + range.start..offset + range.end);
+        }
         if scope != Scope::Json {
             return None;
         }

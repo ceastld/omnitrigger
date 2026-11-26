@@ -5,6 +5,7 @@ use std::{
     fmt::Write as _,
     iter::Peekable,
     num::NonZeroUsize,
+    ops::Range,
     sync::OnceLock,
 };
 
@@ -3144,6 +3145,71 @@ struct LineDiffRow<'a> {
     right: usize,
 }
 
+pub(super) fn text_diff_line_source_range(
+    term: &str,
+    line: usize,
+    expected: &str,
+    right: bool,
+) -> Option<Range<usize>> {
+    let (operation, operands) = term.split_once(char::is_whitespace)?;
+    let pair = match operation.to_ascii_lowercase().as_str() {
+        "逐行比较csv" | "diff-lines-csv" => operands,
+        "差异上下文csv" | "diff-context-csv" => {
+            json_argument_and_tail::<(usize, usize)>(operands)?.1
+        }
+        _ => return None,
+    };
+    let first = pair.trim_start();
+    let (before, middle) = replacement_argument(first).ok()?;
+    let second = middle.trim_start();
+    let (after, tail) = replacement_argument(second).ok()?;
+    if !tail.trim().is_empty() {
+        return None;
+    }
+    let (decoded, quoted) = if right {
+        (after, second.strip_suffix(tail)?)
+    } else {
+        (before, first.strip_suffix(middle)?)
+    };
+    let source_line = decoded.lines().nth(line.checked_sub(1)?)?;
+    if source_line != expected {
+        return None;
+    }
+    let decoded_start = source_line.as_ptr().addr() - decoded.as_ptr().addr();
+    let decoded_end = decoded_start + source_line.len();
+    let literal = quoted
+        .strip_prefix('“')
+        .and_then(|quoted| quoted.strip_suffix('”'));
+    let (body, start, end) = if let Some(body) = literal {
+        (body, decoded_start, decoded_end)
+    } else {
+        let body = quoted.strip_prefix('"')?.strip_suffix('"')?;
+        (
+            body,
+            encoded_json_string_offset(body, &decoded[..decoded_start])?,
+            encoded_json_string_offset(body, &decoded[..decoded_end])?,
+        )
+    };
+    let base = body.as_ptr().addr() - term.as_ptr().addr();
+    Some(base + start..base + end)
+}
+
+fn encoded_json_string_offset(encoded: &str, decoded_prefix: &str) -> Option<usize> {
+    let mut offset = 0;
+    for scalar in decoded_prefix.chars() {
+        let remainder = encoded.get(offset..)?;
+        offset += if remainder.starts_with("\\u") {
+            // 补充平面码位在 JSON 转义中占两个相邻的 UTF-16 码元。
+            6 * scalar.len_utf16()
+        } else if remainder.starts_with('\\') {
+            2
+        } else {
+            scalar.len_utf8()
+        };
+    }
+    (offset <= encoded.len()).then_some(offset)
+}
+
 fn diff_context_csv(input: &str) -> Result<String, TextError> {
     let (context, pair) =
         json_argument_and_tail::<(usize, usize)>(input).ok_or(TextError::DiffContextArguments)?;
@@ -5527,6 +5593,30 @@ mod tests {
         assert_eq!(
             transform_text("context-lines-csv [\"missing\",1,1] 无结果").as_deref(),
             Ok("行号,命中,原文"),
+        );
+    }
+
+    #[test]
+    fn maps_compared_lines_to_original_input_including_json_escapes() {
+        let term =
+            r#"差异上下文CSV [1,0] "标题\r\n旧\u0020\uD83D\uDE00\n尾" "标题\u000a新\\n值\n尾""#;
+        for (line, value, right, raw) in [
+            (1, "标题", false, "标题"),
+            (2, "旧 😀", false, r"旧\u0020\uD83D\uDE00"),
+            (2, "新\\n值", true, r"新\\n值"),
+            (3, "尾", true, "尾"),
+        ] {
+            let source = text_diff_line_source_range(term, line, value, right).unwrap();
+            assert_eq!(&term[source], raw);
+        }
+        assert_eq!(text_diff_line_source_range(term, 2, "错字", false), None);
+        let literal = "逐行比较CSV “前\r\n旧😀\n后” “前\n新\n后”";
+        let range = text_diff_line_source_range(literal, 2, "旧😀", false).unwrap();
+        assert_eq!(&literal[range], "旧😀");
+        let blank = r#"逐行比较CSV "前\n\n后" "前\n新\n后""#;
+        assert_eq!(
+            blank.get(text_diff_line_source_range(blank, 2, "", false).unwrap()),
+            Some("")
         );
     }
 
