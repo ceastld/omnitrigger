@@ -126,7 +126,7 @@ use identifiers::{
     transform_gtin, transform_isbn, transform_semver, transform_ulid, transform_uuid,
     IdentifierError,
 };
-use intervals::{calculate_intervals, IntervalError};
+use intervals::{calculate_intervals, is_interval_report, IntervalError};
 use json_tools::{transform_json, JsonError};
 use linear_fit::{calculate_linear_fit, LinearFitError};
 use local_files::{
@@ -1501,7 +1501,12 @@ impl Results {
                     Self::text_value(allocate_ratio(term).map_err(ValueError::RatioAllocation))
                 }
                 Scope::Intervals => {
-                    Self::text_value(calculate_intervals(term).map_err(ValueError::Intervals))
+                    let result = calculate_intervals(term).map_err(ValueError::Intervals);
+                    if is_interval_report(term) {
+                        Self::table_value(result)
+                    } else {
+                        Self::text_value(result)
+                    }
                 }
                 Scope::UrlEncoding => match url_encoding::url_csv_report(term) {
                     Some(report) => Self::table_value(report.map_err(ValueError::UrlEncoding)),

@@ -1,9 +1,11 @@
 use std::cmp::Ordering;
 
+use num_bigint::BigInt;
 use num_rational::BigRational;
 
 use super::{
     calculator::normalize,
+    csv_tools::append_bounded_csv_row,
     fraction::{calculate_fraction, ensure_exact_size, FractionError},
     operators::split_top_level_commas,
 };
@@ -20,6 +22,7 @@ pub(super) enum IntervalError {
     PointAndIntervals,
     Notation,
     Reversed,
+    ReportTooLarge,
     Evaluation(FractionError),
 }
 
@@ -34,6 +37,7 @@ impl IntervalError {
             Self::PointAndIntervals => "先填写要检查的数，再加 @ 和区间，例如 1/2 @ [0,1); (2,4]",
             Self::Notation => "用方括号包含端点，用圆括号排除端点，两个端点用逗号分开",
             Self::Reversed => "区间的左端点须小于或等于右端点",
+            Self::ReportTooLarge => "区间报告超过 1 MiB，请缩小范围",
             Self::Evaluation(FractionError::Invalid | FractionError::Incomplete) => {
                 "端点须为整数、有限小数、分数或精确算式"
             }
@@ -78,10 +82,25 @@ impl Interval {
     }
 }
 
+fn is_center_radius_command(operation: &str) -> bool {
+    operation.eq_ignore_ascii_case("中心半径CSV")
+        || operation.eq_ignore_ascii_case("center-radius-csv")
+}
+
+pub(super) fn is_interval_report(query: &str) -> bool {
+    normalize(query)
+        .split_whitespace()
+        .next()
+        .is_some_and(is_center_radius_command)
+}
+
 pub(super) fn calculate_intervals(query: &str) -> Result<String, IntervalError> {
     let normalized = normalize(query);
     let input = normalized.trim();
     let (operation, arguments) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
+    if is_center_radius_command(operation) {
+        return center_radius_csv(arguments);
+    }
     let operation = match operation.to_ascii_lowercase().as_str() {
         "交集" | "intersect" => IntervalOperation::Intersection,
         "合并" | "并集" | "union" => IntervalOperation::Union,
@@ -126,6 +145,34 @@ pub(super) fn calculate_intervals(query: &str) -> Result<String, IntervalError> 
         .map(Interval::notation)
         .collect::<Vec<_>>()
         .join("\n"))
+}
+
+fn center_radius_csv(input: &str) -> Result<String, IntervalError> {
+    if input.trim().is_empty() {
+        return Err(IntervalError::Incomplete);
+    }
+    let mut csv = String::from("区间,中心,半径,宽度");
+    let intervals = parse_interval_list(input, MAX_INTERVALS)?;
+    for interval in intervals.into_iter().flatten() {
+        let width = &interval.end.value - &interval.start.value;
+        let radius = &width / BigInt::from(2);
+        let center = &interval.start.value + &radius;
+        for measure in [&center, &radius, &width] {
+            ensure_exact_size(measure).map_err(IntervalError::Evaluation)?;
+        }
+        let fields = [
+            interval.notation(),
+            center.to_string(),
+            radius.to_string(),
+            width.to_string(),
+        ];
+        append_bounded_csv_row(
+            &mut csv,
+            fields.iter().map(String::as_str),
+            IntervalError::ReportTooLarge,
+        )?;
+    }
+    Ok(csv)
 }
 
 fn contains_point(input: &str) -> Result<String, IntervalError> {
@@ -312,6 +359,29 @@ fn merge_intervals(mut intervals: Vec<Interval>) -> Vec<Interval> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reports_exact_center_radius_and_width_for_nonempty_intervals() {
+        let query = "中心半径CSV [1.235,1.245]; (1/2,3/2]; ∅; [5,5]; (6,6)";
+        assert!(is_interval_report(query));
+        assert_eq!(
+            calculate_intervals(query).as_deref(),
+            Ok(concat!(
+                "区间,中心,半径,宽度\r\n",
+                "\"[247/200,249/200]\",31/25,1/200,1/100\r\n",
+                "\"(1/2,3/2]\",1,1/2,1\r\n",
+                "\"[5,5]\",5,0,0",
+            ))
+        );
+        assert_eq!(
+            calculate_intervals("center-radius-csv ∅").as_deref(),
+            Ok("区间,中心,半径,宽度")
+        );
+        assert_eq!(
+            calculate_intervals("中心半径CSV [3,1]"),
+            Err(IntervalError::Reversed)
+        );
+    }
 
     #[test]
     fn intersects_exact_numbers_and_accounts_for_both_endpoint_kinds() {

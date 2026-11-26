@@ -7622,6 +7622,11 @@ README"#,
     },
     Example {
         icon: Icon::Terminal,
+        title: "查看精确区间的中心、半径和宽度",
+        query: "区间: 中心半径CSV [1.235,1.245]; (1/2,3/2]",
+    },
+    Example {
+        icon: Icon::Terminal,
         title: "将舍入原值区间接到精确端点判断",
         query: "处理: [{\"模板\":\"分数: 舍入区间 1.24 to {结果}\"},\"区间: 包含 1.235 @\"] 2",
     },
@@ -8454,9 +8459,17 @@ pub(super) fn tool_operation_examples(scope: Scope, term: &str) -> Option<Vec<us
                         .is_some_and(|prefix| prefix.eq_ignore_ascii_case(term))
                 }) => {}
         Scope::Intervals
-            if ["交集", "合并", "差集", "对称差", "长度", "包含"]
-                .into_iter()
-                .any(|operation| operation.starts_with(term)) => {}
+            if [
+                "交集",
+                "合并",
+                "差集",
+                "对称差",
+                "长度",
+                "包含",
+                "中心半径CSV",
+            ]
+            .into_iter()
+            .any(|operation| operation.starts_with(term)) => {}
         Scope::BatchCalculation
             if matches!(
                 term,

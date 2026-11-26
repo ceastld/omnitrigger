@@ -25,7 +25,7 @@ use super::{
     equation::{equation_chart, solve_equation, solve_linear_system},
     fraction::{fraction_csv_report, simplify_fraction},
     identifiers::transform_semver,
-    intervals::calculate_intervals,
+    intervals::{calculate_intervals, is_interval_report},
     json_tools::{
         json_csv_report, json_lines, parse_json_line, read_json_array, read_unique_object_entries,
         transform_json, JsonError,
@@ -607,6 +607,10 @@ fn prepare_pipeline_preview(
         Scope::Fraction => fraction_csv_report(query).map(|report| {
             report_preview(report.map_err(|cause| cause.message()), error, csv_error)
         }),
+        Scope::Intervals if is_interval_report(query) => {
+            let report = calculate_intervals(query).map_err(|cause| cause.message());
+            Some(report_preview(report, error, csv_error))
+        }
         Scope::Radix => radix_csv_report(query).map(|report| {
             report_preview(report.map_err(|cause| cause.message()), error, csv_error)
         }),
