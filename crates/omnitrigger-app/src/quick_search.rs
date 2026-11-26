@@ -5322,6 +5322,24 @@ impl QuickSearch {
             return Some(offset + range.start..offset + range.end);
         }
         if scope == Scope::TextTools {
+            let block = (|| {
+                let right = if cell.is_none() {
+                    table.data_cell(row, 2)? == "0"
+                } else {
+                    column >= 3
+                };
+                let first_column = if right { 3 } else { 1 };
+                text_tools::text_diff_block_source_range(
+                    term,
+                    table.data_cell(row, first_column)?.parse().ok()?,
+                    table.data_cell(row, first_column + 1)?.parse().ok()?,
+                    right,
+                )
+            })();
+            if let Some(range) = block {
+                let offset = term.as_ptr().addr().checked_sub(query.as_ptr().addr())?;
+                return Some(offset + range.start..offset + range.end);
+            }
             let right = match column {
                 2 => false,
                 3 => true,

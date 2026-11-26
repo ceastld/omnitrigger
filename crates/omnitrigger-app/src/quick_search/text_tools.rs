@@ -3159,6 +3159,36 @@ pub(super) fn text_diff_line_source_range(
         }
         _ => return None,
     };
+    let start = line.checked_sub(1)?;
+    text_diff_operand_range(term, pair, start..line, Some(expected), right)
+}
+
+pub(super) fn text_diff_block_source_range(
+    term: &str,
+    line: usize,
+    count: usize,
+    right: bool,
+) -> Option<Range<usize>> {
+    let (operation, pair) = term.split_once(char::is_whitespace)?;
+    if !operation.eq_ignore_ascii_case("差异块CSV")
+        && !operation.eq_ignore_ascii_case("diff-blocks-csv")
+    {
+        return None;
+    }
+    let start = line.checked_sub(1)?;
+    text_diff_operand_range(term, pair, start..start.checked_add(count)?, None, right)
+}
+
+fn text_diff_operand_range(
+    term: &str,
+    pair: &str,
+    lines: Range<usize>,
+    expected: Option<&str>,
+    right: bool,
+) -> Option<Range<usize>> {
+    if lines.is_empty() {
+        return None;
+    }
     let first = pair.trim_start();
     let (before, middle) = replacement_argument(first).ok()?;
     let second = middle.trim_start();
@@ -3171,12 +3201,18 @@ pub(super) fn text_diff_line_source_range(
     } else {
         (before, first.strip_suffix(middle)?)
     };
-    let source_line = decoded.lines().nth(line.checked_sub(1)?)?;
-    if source_line != expected {
+    let mut source_lines = decoded.lines().skip(lines.start).take(lines.len());
+    let first = source_lines.next()?;
+    if expected.is_some_and(|expected| first != expected) {
         return None;
     }
-    let decoded_start = source_line.as_ptr().addr() - decoded.as_ptr().addr();
-    let decoded_end = decoded_start + source_line.len();
+    let last = if lines.len() == 1 {
+        first
+    } else {
+        source_lines.nth(lines.len() - 2)?
+    };
+    let decoded_start = first.as_ptr().addr() - decoded.as_ptr().addr();
+    let decoded_end = last.as_ptr().addr() - decoded.as_ptr().addr() + last.len();
     let literal = quoted
         .strip_prefix('“')
         .and_then(|quoted| quoted.strip_suffix('”'));
@@ -5593,6 +5629,21 @@ mod tests {
         assert_eq!(
             transform_text("context-lines-csv [\"missing\",1,1] 无结果").as_deref(),
             Ok("行号,命中,原文"),
+        );
+    }
+
+    #[test]
+    fn locates_every_line_of_a_text_difference_block_in_the_input() {
+        let term = r#"差异块CSV "头\r\n旧\u0020甲\r\n旧乙\n尾" "头\n新甲\n尾""#;
+        let old = text_diff_block_source_range(term, 2, 2, false).unwrap();
+        let new = text_diff_block_source_range(term, 2, 1, true).unwrap();
+        assert_eq!(&term[old], r"旧\u0020甲\r\n旧乙");
+        assert_eq!(&term[new], "新甲");
+        assert_eq!(text_diff_block_source_range(term, 2, 0, true), None);
+        assert_eq!(text_diff_block_source_range(term, 3, 4, true), None);
+        assert_eq!(
+            text_diff_block_source_range(term, 2, usize::MAX, true),
+            None
         );
     }
 

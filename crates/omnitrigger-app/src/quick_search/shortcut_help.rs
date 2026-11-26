@@ -101,6 +101,7 @@ const SHORTCUTS: &[[&str; 3]] = &[
         "Alt+Enter",
         "选中本页第一条变更对应的原始记录",
     ],
+    ["文本差异块", "Alt+Enter", "选中本页第一块对应的输入原文"],
     ["JSON 按键对比错误", "Alt+Enter", "选中键值无效的原始记录"],
     [
         "JSON 对比CSV",
