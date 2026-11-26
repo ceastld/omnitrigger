@@ -25,6 +25,7 @@ use super::{
     equation::{equation_chart, solve_equation, solve_linear_system},
     fraction::{fraction_csv_report, simplify_fraction},
     identifiers::transform_semver,
+    intervals::calculate_intervals,
     json_tools::{
         json_csv_report, json_lines, parse_json_line, read_json_array, read_unique_object_entries,
         transform_json, JsonError,
@@ -55,7 +56,7 @@ use super::{
 const MAX_PIPELINE_STEPS: usize = 8;
 const MAX_PIPELINE_OUTPUT_BYTES: usize = 1024 * 1024;
 const STEP_SYNTAX: &str =
-    "每一步填写带前缀的文本、CSV、JSON、TOML、URL、路径、日期、时间戳、网段、时长、下载、数据换算、进制、音高、节拍、分贝、立体、波长、电路、方程、联立、分数或统计命令";
+    "每一步填写带前缀的文本、CSV、JSON、TOML、URL、路径、日期、时间戳、网段、时长、下载、数据换算、进制、音高、节拍、分贝、立体、波长、电路、方程、联立、分数、区间或统计命令";
 const STEP_RESULT_SLOT: &str = "{结果}";
 const STEP_TEMPLATE_SYNTAX: &str = "模板的工具前缀之后须正好有一个 {结果}";
 
@@ -550,6 +551,7 @@ fn run_pipeline_steps(
                 Scope::Matrix => calculate_matrix(&query).map_err(|cause| cause.message()),
                 Scope::LinearFit => calculate_linear_fit(&query).map_err(|cause| cause.message()),
                 Scope::Fraction => simplify_fraction(&query).map_err(|cause| cause.message()),
+                Scope::Intervals => calculate_intervals(&query).map_err(|cause| cause.message()),
                 Scope::Percentage => compare_percentages(&query).map_err(|cause| cause.message()),
                 Scope::Statistics => calculate_statistics(&query).map_err(|cause| cause.message()),
                 _ => return Err(error(STEP_SYNTAX)),
@@ -733,6 +735,28 @@ mod tests {
     fn run_pipeline(input: &str) -> Result<String, DataPipelineError> {
         let now = DateTime::parse_from_rfc3339("2024-02-18T23:30:00-08:00").unwrap();
         transform_data_pipeline(input, now).map(|(text, _)| text)
+    }
+
+    #[test]
+    fn passes_rounding_ranges_and_empty_interval_sets_between_steps() {
+        for (input, expected) in [
+            (
+                r#"[{"模板":"分数: 舍入区间 1.24 to {结果}"},"区间: 包含 1.235 @"] 2"#,
+                "属于给定区间",
+            ),
+            (
+                r#"[{"模板":"分数: 舍入区间 1.23 to {结果}"},"区间: 包含 1.235 @"] 2"#,
+                "不属于给定区间",
+            ),
+            (
+                r#"[{"模板":"分数: 步长区间 7/12 to {结果}"},"区间: 长度"] 1/4 @ 1/12"#,
+                "1/4",
+            ),
+            (r#"["区间: 交集","区间: 长度"] [0,1]; (1,2]"#, "0"),
+            (r#"["区间: 合并","区间: 长度"] [0,1]; [2,4]"#, "3"),
+        ] {
+            assert_eq!(run_pipeline(input).as_deref(), Ok(expected), "{input}");
+        }
     }
 
     #[test]

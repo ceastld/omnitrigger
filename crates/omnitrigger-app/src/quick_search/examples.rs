@@ -7622,6 +7622,11 @@ README"#,
     },
     Example {
         icon: Icon::Terminal,
+        title: "将舍入原值区间接到精确端点判断",
+        query: "处理: [{\"模板\":\"分数: 舍入区间 1.24 to {结果}\"},\"区间: 包含 1.235 @\"] 2",
+    },
+    Example {
+        icon: Icon::Terminal,
         title: "在分数算式中精确开方并取绝对值",
         query: "分数: 计算 sqrt(81/16)+abs(-1/2)",
     },

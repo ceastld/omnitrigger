@@ -162,6 +162,9 @@ fn parse_interval_list(input: &str, limit: usize) -> Result<Vec<Option<Interval>
 
 fn parse_interval(input: &str) -> Result<Option<Interval>, IntervalError> {
     let input = input.trim();
+    if input == EMPTY_SET {
+        return Ok(None);
+    }
     let left = match input.as_bytes().first() {
         Some(b'[') => true,
         Some(b'(') => false,
