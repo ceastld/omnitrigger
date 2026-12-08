@@ -1,4 +1,4 @@
-// 键盘视图：对应 main.rs 的 render_keyboard_view。键位与每条触发器点亮的键由应用导出。
+// 键盘视图：对应 trigger_browse_ui.rs 的 render_keyboard_view。键位与每条触发器点亮的键由应用导出。
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { keyLayers, keyboardView, type Row } from "./data";
 import { Caption, SectionHeading, c, mono, panelStyle, usePreview } from "./ui";

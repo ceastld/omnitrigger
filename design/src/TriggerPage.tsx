@@ -1,4 +1,4 @@
-// 触发器页中栏：对应 main.rs 的 render_list / render_trigger_toolbar / render_trigger_row / render_group_header。
+// 触发器页中栏：对应 trigger_browse_ui.rs 的 render_triggers / render_trigger_toolbar / render_trigger_row / render_group_header。
 import { useEffect, useRef, useState } from "react";
 import {
   browse,

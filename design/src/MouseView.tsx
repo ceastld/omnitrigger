@@ -1,4 +1,4 @@
-// 鼠标视图：对应 main.rs 的 render_mouse_view。坐标与应用一致，改动时两边同步。
+// 鼠标视图：对应 trigger_browse_ui.rs 的 render_mouse_view。坐标与应用一致，改动时两边同步。
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { mouseRows, partCount, type Row } from "./data";
 import { Segment, SectionHeading, c, mono, panelStyle } from "./ui";
