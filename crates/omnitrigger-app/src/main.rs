@@ -5056,7 +5056,6 @@ impl Workspace {
             ))
     }
 
-    /// 动作类型选择格。
     // ───────────────────────────── 记录与诊断 ─────────────────────────────
 
     fn render_history(&self, cx: &mut Context<Self>) -> Div {
