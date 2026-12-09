@@ -74,9 +74,7 @@ const ICONS: &[(Icon, &str, &str)] = &[
     (
         Icon::Logo,
         "icons/logo.svg",
-        icon!(
-            r##"<rect x="3.5" y="3.5" width="17" height="14" rx="3.5"/><path d="M7 21h10"/><path d="M13.2 6.2 8.8 11.6h3.1l-.9 3.7 4.3-5.4h-3.1z" fill="#000" stroke-width="1.1"/>"##
-        ),
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 208 208" fill="none" stroke="#000" stroke-width="29" stroke-linecap="round" stroke-linejoin="round"><path d="M115 75a63 63 0 1 0 63 63"/><path d="M111 142 200 53m-49 0h49v49"/></svg>"##,
     ),
     (
         Icon::Pause,
