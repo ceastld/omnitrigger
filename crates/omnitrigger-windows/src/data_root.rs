@@ -116,6 +116,25 @@ pub fn relaunch_via_shell(
     working_directory: &Path,
     link: &Path,
 ) -> Result<(), String> {
+    write_shell_link(program, arguments, working_directory, link)
+        .map_err(|error| format!("无法写入重启快捷方式：{error}"))?;
+    let explorer = std::env::var_os("WINDIR")
+        .map(|root| PathBuf::from(root).join("explorer.exe"))
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows\explorer.exe"));
+    std::process::Command::new(explorer)
+        .arg(link)
+        .spawn()
+        .map(drop)
+        .map_err(|error| format!("无法经系统外壳重启：{error}"))
+}
+
+pub(super) fn write_shell_link(
+    program: &Path,
+    arguments: &str,
+    working_directory: &Path,
+    link: &Path,
+) -> windows::core::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
     use windows::{
         core::{Interface, PCWSTR},
         Win32::{
@@ -126,20 +145,26 @@ pub fn relaunch_via_shell(
             UI::Shell::{IShellLinkW, ShellLink},
         },
     };
+    let path_wide = |path: &Path| {
+        path.as_os_str()
+            .encode_wide()
+            .chain([0])
+            .collect::<Vec<_>>()
+    };
     // SAFETY: 本线程初始化 COM，下方成功时对称反初始化。
     let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
     let result = (|| -> windows::core::Result<()> {
         // SAFETY: 标准外壳快捷方式对象；所有字符串以 NUL 结尾且在调用期间有效。
         unsafe {
             let shell_link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
-            let program = wide(&program.to_string_lossy());
+            let program = path_wide(program);
             let arguments = wide(arguments);
-            let directory = wide(&working_directory.to_string_lossy());
+            let directory = path_wide(working_directory);
             shell_link.SetPath(PCWSTR(program.as_ptr()))?;
             shell_link.SetArguments(PCWSTR(arguments.as_ptr()))?;
             shell_link.SetWorkingDirectory(PCWSTR(directory.as_ptr()))?;
             let file: IPersistFile = shell_link.cast()?;
-            let link = wide(&link.to_string_lossy());
+            let link = path_wide(link);
             file.Save(PCWSTR(link.as_ptr()), true)?;
         }
         Ok(())
@@ -148,15 +173,7 @@ pub fn relaunch_via_shell(
         // SAFETY: 与上方成功的 CoInitializeEx 对称。
         unsafe { CoUninitialize() };
     }
-    result.map_err(|error| format!("无法写入重启快捷方式：{error}"))?;
-    let explorer = std::env::var_os("WINDIR")
-        .map(|root| PathBuf::from(root).join("explorer.exe"))
-        .unwrap_or_else(|| PathBuf::from(r"C:\Windows\explorer.exe"));
-    std::process::Command::new(explorer)
-        .arg(link)
-        .spawn()
-        .map(drop)
-        .map_err(|error| format!("无法经系统外壳重启：{error}"))
+    result
 }
 
 /// 阻断式错误提示。

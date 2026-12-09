@@ -755,6 +755,7 @@ struct Workspace {
     preset_edit_id: Option<u64>,
     preset_catalog_key: Option<&'static str>,
     settings_section: Option<appearance_ui::SettingsSection>,
+    login_startup: appearance_ui::LoginStartupUi,
     conflict: Option<Conflict>,
     selected: Option<u64>,
     confirm_delete: Option<u64>,
@@ -1261,6 +1262,7 @@ impl Workspace {
             preset_edit_id: None,
             preset_catalog_key: None,
             settings_section: None,
+            login_startup: appearance_ui::LoginStartupUi::new(cx.focus_handle()),
             conflict: None,
             selected,
             confirm_delete: None,
@@ -1435,6 +1437,9 @@ impl Workspace {
                 workspace.legacy_status = Some(error);
             }
         }
+        if workspace.page == Page::Settings {
+            workspace.request_login_startup(None, cx);
+        }
         workspace
     }
 
@@ -1478,6 +1483,9 @@ impl Workspace {
         self.preset_edit_id = None;
         self.preset_catalog_key = None;
         self.settings_section = None;
+        if page == Page::Settings {
+            self.request_login_startup(None, cx);
+        }
         cx.notify();
     }
 

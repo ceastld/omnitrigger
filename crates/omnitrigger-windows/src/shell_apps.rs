@@ -68,16 +68,7 @@ impl ShellFolder {
 
     /// 读取当前配置的文件夹路径，路径存在性由使用方检查。
     pub fn filesystem_path(self) -> Result<String, String> {
-        let path = unsafe { SHGetKnownFolderPath(&self.id(), KF_FLAG_DONT_VERIFY, None) }
-            .map_err(|error| format!("系统未能读取文件夹路径（{error}）"))?;
-        let _memory = ShellMemory(path.0.cast());
-        if path.is_null() {
-            return Err("系统未能读取文件夹路径".into());
-        }
-        unsafe { path.to_string() }
-            .ok()
-            .filter(|path| !path.is_empty())
-            .ok_or_else(|| "系统未返回可用的文件夹路径".to_owned())
+        known_folder_path(&self.id())
     }
 
     pub fn open(self) -> Result<(), String> {
@@ -160,6 +151,19 @@ fn enumerate_apps() -> windows::core::Result<Vec<ShellApp>> {
         }
     }
     Ok(apps)
+}
+
+pub(super) fn known_folder_path(id: &GUID) -> Result<String, String> {
+    let path = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, None) }
+        .map_err(|error| format!("系统未能读取文件夹路径（{error}）"))?;
+    let _memory = ShellMemory(path.0.cast());
+    if path.is_null() {
+        return Err("系统未能读取文件夹路径".into());
+    }
+    unsafe { path.to_string() }
+        .ok()
+        .filter(|path| !path.is_empty())
+        .ok_or_else(|| "系统未返回可用的文件夹路径".to_owned())
 }
 
 pub fn list_shell_apps() -> Result<Vec<ShellApp>, String> {

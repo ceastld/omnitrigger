@@ -1,9 +1,10 @@
-//! 设置页提供外观选择和应用更新。
+//! 设置页提供日常应用和配置管理选项。
 use crate::{appearance::Mode, caption, card, heading, icon, profiles, theme, Page, Workspace};
-use gpui::{div, prelude::*, px, Context, Div, FontWeight, Window};
+use gpui::{div, prelude::*, px, Context, Div, FocusHandle, FontWeight, Window};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SettingsSection {
+    LoginStartup,
     Theme,
     Backup,
     Profiles,
@@ -11,22 +12,47 @@ pub(super) enum SettingsSection {
 }
 
 impl SettingsSection {
-    pub(super) const ALL: [Self; 4] = [Self::Theme, Self::Backup, Self::Profiles, Self::Updates];
+    pub(super) const ALL: [Self; 5] = [
+        Self::LoginStartup,
+        Self::Theme,
+        Self::Backup,
+        Self::Profiles,
+        Self::Updates,
+    ];
 
     pub(super) fn available(self, standard_config: bool, test_data: bool) -> bool {
         match self {
             Self::Theme | Self::Backup => true,
             Self::Profiles => standard_config || !test_data,
-            Self::Updates => !test_data,
+            Self::LoginStartup | Self::Updates => !test_data,
         }
     }
 
     pub(super) fn title(self) -> &'static str {
         match self {
+            Self::LoginStartup => "开机自启",
             Self::Theme => "颜色主题",
             Self::Backup => "配置备份",
             Self::Profiles => "测试配置",
             Self::Updates => "应用更新",
+        }
+    }
+}
+
+pub(super) struct LoginStartupUi {
+    focus: FocusHandle,
+    enabled: Option<bool>,
+    busy: bool,
+    error: Option<String>,
+}
+
+impl LoginStartupUi {
+    pub(super) fn new(focus: FocusHandle) -> Self {
+        Self {
+            focus,
+            enabled: None,
+            busy: false,
+            error: None,
         }
     }
 }
@@ -249,6 +275,109 @@ impl Workspace {
             })
     }
 
+    pub(super) fn request_login_startup(&mut self, desired: Option<bool>, cx: &mut Context<Self>) {
+        if self.test_data || self.login_startup.busy {
+            return;
+        }
+        self.login_startup.busy = true;
+        self.login_startup.error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    if let Some(enabled) = desired {
+                        omnitrigger_windows::set_login_startup(enabled)?;
+                    }
+                    omnitrigger_windows::login_startup_enabled()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.login_startup.busy = false;
+                match result {
+                    Ok(enabled) => this.login_startup.enabled = Some(enabled),
+                    Err(error) => this.login_startup.error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn render_login_startup(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let state = &self.login_startup;
+        let status = match (state.busy, state.enabled) {
+            (true, _) => "处理中…",
+            (false, Some(true)) => "已开启",
+            (false, Some(false)) => "已关闭",
+            (false, None) => "读取失败",
+        };
+        let row = card()
+            .id("login-startup")
+            .track_focus(&state.focus)
+            .tab_stop(true)
+            .min_h(px(56.))
+            .px(px(16.))
+            .py(px(10.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .when(state.focus.is_focused(window), |el| {
+                el.border_color(theme::rgb(theme::ACCENT))
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(SettingsSection::LoginStartup.title()),
+                    )
+                    .child(caption("登录 Windows 时自动在系统托盘运行。")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(caption(status))
+                    .when_some(state.enabled, |el, enabled| {
+                        el.child(theme::switch("login-startup-switch", enabled))
+                    }),
+            )
+            .when(!state.busy, |el| {
+                let desired = state.enabled.map(|enabled| !enabled);
+                el.cursor_pointer()
+                    .hover(|style| style.border_color(theme::rgb(theme::BORDER_HI)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        window.focus(&this.login_startup.focus);
+                        this.request_login_startup(desired, cx);
+                    }))
+                    .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                        if !event.is_held
+                            && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                        {
+                            cx.stop_propagation();
+                            this.request_login_startup(desired, cx);
+                        }
+                    }))
+            });
+        div().flex().flex_col().gap(px(8.)).child(row).when_some(
+            state.error.clone(),
+            |el, error| {
+                el.child(
+                    caption(format!("{error}。点击开机自启可重试。"))
+                        .text_color(theme::rgb(theme::DANGER)),
+                )
+            },
+        )
+    }
+
     fn choose_theme(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         match crate::appearance::save(&crate::settings::path(), mode) {
             Ok(()) => {
@@ -374,6 +503,9 @@ impl Workspace {
             .flex_col()
             .gap(px(24.))
             .child(header)
+            .when(show_section(SettingsSection::LoginStartup), |el| {
+                el.child(self.render_login_startup(window, cx))
+            })
             .children(test_profiles)
             .when(show_section(SettingsSection::Backup), |el| {
                 el.child(self.render_backup_settings(cx))

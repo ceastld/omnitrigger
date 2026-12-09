@@ -318,10 +318,18 @@ jobs:
               Assert-ProfileFiles
               ./scripts/check-running-uninstall.ps1 -Executable $exe -Archive "dist/OmniTrigger-$env:RELEASE_VERSION-windows-x86_64.zip" -ExpectedVersion $env:RELEASE_VERSION
             } else {
-              Install-TestPackage '!logintray'
-              Assert-LoginShortcut $false
+              $savedShortcut = Join-Path $env:RUNNER_TEMP 'omnitrigger-login-shortcut.lnk'
+              Copy-Item -LiteralPath $loginShortcut -Destination $savedShortcut
+              Remove-Item -LiteralPath $loginShortcut
               Install-TestPackage
               Assert-LoginShortcut $false
+              Copy-Item -LiteralPath $savedShortcut -Destination $loginShortcut
+              Install-TestPackage
+              Assert-LoginShortcut $true
+              Install-TestPackage '!logintray'
+              Assert-LoginShortcut $false
+              # 模拟关闭安装器选项后从应用设置重新开启，卸载仍应移除快捷方式。
+              Copy-Item -LiteralPath $savedShortcut -Destination $loginShortcut
               $result = Start-Process -FilePath (Join-Path $app 'unins000.exe') -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -WindowStyle Hidden -PassThru -Wait
               if ($result.ExitCode -or (Test-Path $exe)) { throw '卸载失败。' }
             }

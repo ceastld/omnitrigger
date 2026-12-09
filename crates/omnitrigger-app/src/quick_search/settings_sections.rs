@@ -2,6 +2,9 @@ use crate::appearance_ui::SettingsSection;
 
 fn keywords(section: SettingsSection) -> &'static str {
     match section {
+        SettingsSection::LoginStartup => {
+            "开机启动 登录启动 自启动 系统托盘 autostart startup login"
+        }
         SettingsSection::Theme => "外观 浅色 深色 跟随系统 theme appearance light dark",
         SettingsSection::Backup => "导入 导出 恢复 还原 zip backup restore export import",
         SettingsSection::Profiles => "配置档 测试副本 测试档 本机测试 test profile",
@@ -48,6 +51,11 @@ mod tests {
             [SettingsSection::Profiles]
         );
         assert!(matching_settings(&visible, "更新").is_empty());
+        assert!(matching_settings(&visible, "开机自启").is_empty());
+        assert_eq!(
+            matching_settings(&SettingsSection::ALL, "登录启动"),
+            [SettingsSection::LoginStartup]
+        );
         assert_eq!(
             matching_settings(&SettingsSection::ALL, "更新"),
             [SettingsSection::Updates]

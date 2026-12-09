@@ -13,6 +13,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 DisableDirPage=yes
 DisableProgramGroupPage=yes
+UsePreviousTasks=no
 UninstallDisplayIcon={app}\omnitrigger.exe
 SetupIconFile=..\crates\omnitrigger-app\assets\omnitrigger.ico
 OutputBaseFilename=OmniTrigger-{#AppVersion}-windows-x86_64-setup
@@ -21,7 +22,8 @@ SolidCompression=yes
 WizardStyle=modern
 
 [Tasks]
-Name: "logintray"; Description: "登录 Windows 时在托盘启动 OmniTrigger"; Flags: unchecked
+Name: "logintray"; Description: "登录 Windows 时在托盘启动 OmniTrigger"; Check: LoginShortcutExists
+Name: "logintray"; Description: "登录 Windows 时在托盘启动 OmniTrigger"; Flags: unchecked; Check: not LoginShortcutExists
 
 [Files]
 Source: "{#Payload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
@@ -33,24 +35,19 @@ Name: "{userprograms}\OmniTrigger\OmniTrigger 测试"; Filename: "{app}\omnitrig
 Name: "{userstartup}\OmniTrigger 托盘"; Filename: "{app}\omnitrigger.exe"; Parameters: "--tray"; Tasks: logintray
 
 [InstallDelete]
-Type: files; Name: "{userstartup}\OmniTrigger 托盘.lnk"; Tasks: not logintray; Check: HadLoginShortcut
+Type: files; Name: "{userstartup}\OmniTrigger 托盘.lnk"; Tasks: not logintray
+
+[UninstallDelete]
+Type: files; Name: "{userstartup}\OmniTrigger 托盘.lnk"
 
 [Run]
 Filename: "{app}\omnitrigger.exe"; Parameters: "--tray"; Flags: nowait runasoriginaluser; Check: StartInTray
 Filename: "{app}\omnitrigger.exe"; Description: "启动 OmniTrigger"; Flags: postinstall nowait skipifsilent; Check: not StartInTray
 
 [Code]
-function HadLoginShortcut: Boolean;
+function LoginShortcutExists: Boolean;
 begin
-  Result := GetPreviousData('LoginShortcut', '0') = '1';
-end;
-
-procedure RegisterPreviousData(PreviousDataKey: Integer);
-begin
-  if WizardIsTaskSelected('logintray') then
-    SetPreviousData(PreviousDataKey, 'LoginShortcut', '1')
-  else
-    SetPreviousData(PreviousDataKey, 'LoginShortcut', '0');
+  Result := FileExists(ExpandConstant('{userstartup}\OmniTrigger 托盘.lnk'));
 end;
 
 function StartInTray: Boolean;
