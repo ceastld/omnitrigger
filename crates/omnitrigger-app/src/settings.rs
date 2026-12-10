@@ -3079,11 +3079,19 @@ mod tests {
 
             let scratch = Scratch::new();
             let destination = scratch.config();
-            std::fs::write(&destination, document().to_string()).unwrap();
+            let mut expected = document();
+            let original = expected.to_string();
+            std::fs::write(&destination, &original).unwrap();
             save_to(&destination, &bindings).unwrap();
             let saved: serde_json::Value =
                 serde_json::from_str(&std::fs::read_to_string(&destination).unwrap()).unwrap();
-            assert_eq!(saved, document());
+            expected["version"] = CONFIG_VERSION.into();
+            assert_eq!(saved, expected);
+            assert_eq!(
+                std::fs::read_to_string(destination.with_file_name("bindings.json.v24.bak"))
+                    .unwrap(),
+                original
+            );
         }
 
         #[test]
