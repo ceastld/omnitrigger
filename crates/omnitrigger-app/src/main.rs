@@ -756,6 +756,7 @@ struct Workspace {
     preset_catalog_key: Option<&'static str>,
     settings_section: Option<appearance_ui::SettingsSection>,
     login_startup: appearance_ui::LoginStartupUi,
+    excluded_applications: appearance_ui::ExcludedApplicationsUi,
     conflict: Option<Conflict>,
     selected: Option<u64>,
     confirm_delete: Option<u64>,
@@ -947,13 +948,18 @@ impl Workspace {
             Err(error) => (appearance::Mode::default(), Some(error)),
         };
         theme::apply(theme_mode, cx.window_appearance());
-        let (bindings, load_error) = if mode.owns_input_engine() {
-            match settings::load() {
-                Ok(bindings) => (bindings, None),
-                Err(error) => (Vec::new(), Some(error)),
-            }
-        } else {
-            (Vec::new(), None)
+        let configuration = mode
+            .owns_input_engine()
+            .then(|| settings::load_trigger_configuration(&settings::path(), true))
+            .transpose();
+        let (bindings, excluded_applications, load_error) = match configuration {
+            Ok(Some(configuration)) => (
+                configuration.bindings,
+                configuration.excluded_applications,
+                None,
+            ),
+            Ok(None) => (Vec::new(), Default::default(), None),
+            Err(error) => (Vec::new(), Default::default(), Some(error)),
         };
         let (mut backend, events, mut startup_error) = if mode.owns_input_engine() && listen {
             match Backend::start_with_wheel_input_policy(wheel_input_policy) {
@@ -1263,6 +1269,10 @@ impl Workspace {
             preset_catalog_key: None,
             settings_section: None,
             login_startup: appearance_ui::LoginStartupUi::new(cx.focus_handle()),
+            excluded_applications: appearance_ui::ExcludedApplicationsUi::new(
+                excluded_applications,
+                cx,
+            ),
             conflict: None,
             selected,
             confirm_delete: None,
@@ -1598,7 +1608,7 @@ impl Workspace {
     fn send(&mut self, command: BackendCommand) -> bool {
         if matches!(
             command,
-            BackendCommand::SetBindings(_)
+            BackendCommand::SetTriggerConfiguration { .. }
                 | BackendCommand::SetEnabled(false)
                 | BackendCommand::StartRecording
                 | BackendCommand::Shutdown
@@ -1643,7 +1653,10 @@ impl Workspace {
         let specs = self
             .triggers
             .active_specs(|action| self.action_available(action));
-        self.send(BackendCommand::SetBindings(specs));
+        self.send(BackendCommand::SetTriggerConfiguration {
+            bindings: specs,
+            excluded_applications: self.excluded_applications.saved().clone(),
+        });
     }
 
     fn poll(&mut self, cx: &mut Context<Self>) {
@@ -3999,8 +4012,16 @@ impl Workspace {
         if self.recording {
             return;
         }
-        let loaded = settings::reload_bindings_from(&settings::path())
-            .and_then(|(bindings, scenes)| self.apply_disk_bindings(bindings, scenes, None, cx));
+        let loaded =
+            settings::load_trigger_configuration(&settings::path(), false).and_then(|config| {
+                self.apply_disk_bindings(
+                    config.bindings,
+                    config.scenes,
+                    config.excluded_applications,
+                    None,
+                    cx,
+                )
+            });
         match loaded {
             Ok(()) => self.status = "已载入磁盘上的热键配置。".into(),
             Err(error) => self.binding_reload_notice = Some(error),
@@ -4012,11 +4033,13 @@ impl Workspace {
         let path = settings::path();
         // 首次启动时数据文件可以尚未生成。已有自定义绑定的窗口须等文件恢复。
         let allow_missing = self.triggers.bindings() == settings::defaults()
-            && self.wheel_scenes == scenes::CompiledScenes::default();
+            && self.wheel_scenes == scenes::CompiledScenes::default()
+            && self.excluded_applications.saved().names().is_empty();
         let snapshot = self.wheels.reload_with_bindings(&path, allow_missing)?;
         self.apply_disk_bindings(
             snapshot.bindings,
             snapshot.scenes,
+            snapshot.excluded_applications,
             Some(snapshot.wheels),
             cx,
         )
@@ -4026,6 +4049,7 @@ impl Workspace {
         &mut self,
         bindings: Vec<Binding>,
         scenes: scenes::CompiledScenes,
+        excluded_applications: omnitrigger_core::ExcludedApplications,
         wheels: Option<Wheels>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
@@ -4107,6 +4131,7 @@ impl Workspace {
             || (self.pending.is_none() && (selected_changed || selected != self.selected));
         self.selected = selected;
         self.triggers.replace_bindings(bindings);
+        self.excluded_applications.load(excluded_applications, cx);
         self.wheel_scenes = scenes;
         self.wheel_scenes_error = None;
         if !from_wheels {
@@ -6105,9 +6130,13 @@ fn smoke_test(wheel_input_policy: WheelInputPolicy) -> Result<(), String> {
         BackendEvent::Ready => {}
         event => return Err(format!("输入后端未就绪：{event:?}")),
     }
-    backend.send(BackendCommand::SetBindings(
-        bindings.into_iter().map(|b| b.spec).collect(),
-    ))?;
+    backend.send(BackendCommand::SetTriggerConfiguration {
+        bindings: bindings.into_iter().map(|binding| binding.spec).collect(),
+        excluded_applications: omnitrigger_core::ExcludedApplications::new(vec![
+            "omnitrigger-hook-smoke-excluded.exe".into(),
+        ])
+        .map_err(|error| error.to_string())?,
+    })?;
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
         backend.send(BackendCommand::GetDiagnostics)?;
@@ -6223,9 +6252,13 @@ fn open_script_history_window(
 
 fn check_config(path: &std::path::Path, allow_missing_bindings: bool) -> Result<String, String> {
     let (bindings, scenes, wheels) = settings::read_config_pair(path, || {
-        let (bindings, scenes) = settings::load_bindings_and_scenes(path, allow_missing_bindings)
+        let configuration = settings::load_trigger_configuration(path, allow_missing_bindings)
             .map_err(|error| format!("{}：{error}", path.display()))?;
-        Ok((bindings, scenes, Wheels::load(path)?))
+        Ok((
+            configuration.bindings,
+            configuration.scenes,
+            Wheels::load(path)?,
+        ))
     })?;
     settings::validate(&bindings)?;
     for wheel in &wheels.wheels {

@@ -69,8 +69,8 @@ pub use mouse_modifier_snapshot::{
     MouseModifierSnapshot, MouseSnapshotError, ObservationOwnership, ObservedPress,
 };
 pub use process_scope::{
-    ProcessIdentity, ProcessScope, ProcessScopeError, ScopeIntersectionError, WindowRole,
-    canonical_process_name,
+    ExcludedApplications, ProcessIdentity, ProcessScope, ProcessScopeError, ScopeIntersectionError,
+    WindowRole, canonical_process_name,
 };
 pub use recorder::Recorder;
 pub use regions::{

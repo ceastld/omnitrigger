@@ -11,6 +11,35 @@ pub struct ProcessScope {
     pub deny: Vec<String>,
 }
 
+/// 当前配置档统一停用触发器的前台进程。名单非空时，等待前台身份明确后再匹配。
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ExcludedApplications(Vec<String>);
+
+impl ExcludedApplications {
+    pub fn new(names: Vec<String>) -> Result<Self, ProcessScopeError> {
+        let mut scope = ProcessScope {
+            deny: names,
+            ..ProcessScope::default()
+        };
+        scope.normalize()?;
+        scope.deny.sort_unstable();
+        Ok(Self(scope.deny))
+    }
+
+    pub fn names(&self) -> &[String] {
+        &self.0
+    }
+
+    pub(crate) fn permits(&self, process: Option<&str>) -> bool {
+        self.0.is_empty()
+            || process.is_some_and(|name| {
+                self.0
+                    .binary_search_by(|item| item.as_str().cmp(name))
+                    .is_err()
+            })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ProcessIdentity {
     #[default]

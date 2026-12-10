@@ -10,8 +10,8 @@ use crate::model::direction;
 use crate::registration::validate;
 use crate::{
     Activation, ActiveDrag, Axis, Button, ContextError, Decision, DragEvent, DragPhase,
-    GestureTrace, InputEvent, InputKind, RegistrationError, ScreenRect, TriggerSpec,
-    WheelDirection, WheelPolicy, WheelSessionSnapshot, regions,
+    ExcludedApplications, GestureTrace, InputEvent, InputKind, RegistrationError, ScreenRect,
+    TriggerSpec, WheelDirection, WheelPolicy, WheelSessionSnapshot, regions,
 };
 
 const MOUSE_BUTTON_COUNT: usize = 5;
@@ -97,6 +97,7 @@ struct PendingTapRestore {
 /// 默认组合要求当前按下集合与 held 完全一致；捕获集合模式须显式启用。
 pub struct Engine {
     bindings: Vec<TriggerSpec>,
+    excluded_applications: ExcludedApplications,
     pressed: BTreeMap<Button, PressState>,
     /// 一次物理按压在认领为末键后，直到释放都不能借给其他组合作前缀。
     terminal_presses: BTreeSet<Button>,
@@ -150,6 +151,7 @@ impl Engine {
     pub fn new(bindings: Vec<TriggerSpec>) -> Result<Self, RegistrationError> {
         let mut engine = Self {
             bindings: validate(bindings)?,
+            excluded_applications: ExcludedApplications::default(),
             pressed: BTreeMap::new(),
             terminal_presses: BTreeSet::new(),
             captured_presses: BTreeMap::new(),
@@ -199,9 +201,18 @@ impl Engine {
         &mut self,
         bindings: Vec<TriggerSpec>,
     ) -> Result<Decision, RegistrationError> {
+        self.replace_trigger_configuration(bindings, self.excluded_applications.clone())
+    }
+
+    pub fn replace_trigger_configuration(
+        &mut self,
+        bindings: Vec<TriggerSpec>,
+        excluded_applications: ExcludedApplications,
+    ) -> Result<Decision, RegistrationError> {
         let bindings = validate(bindings)?;
         let decision = self.cancel();
         self.bindings = bindings;
+        self.excluded_applications = excluded_applications;
         self.compile_process_scopes();
         Ok(decision)
     }
@@ -278,15 +289,21 @@ impl Engine {
     }
 
     pub fn needs_process_context(&self) -> bool {
-        self.bindings.iter().any(|binding| {
-            !binding.process_scope.is_global()
-                || !binding.keyboard.tap_scope.is_global()
-                || binding
-                    .keyboard
-                    .retained_prefix
-                    .as_ref()
-                    .is_some_and(|policy| !policy.capture_scope.is_global())
-        })
+        !self.excluded_applications.names().is_empty()
+            || self.bindings.iter().any(|binding| {
+                !binding.process_scope.is_global()
+                    || !binding.keyboard.tap_scope.is_global()
+                    || binding
+                        .keyboard
+                        .retained_prefix
+                        .as_ref()
+                        .is_some_and(|policy| !policy.capture_scope.is_global())
+            })
+    }
+
+    fn foreground_allows_triggers(&self) -> bool {
+        self.excluded_applications
+            .permits(self.process_name.as_deref())
     }
 
     pub fn foreground_process(&self) -> Option<&str> {
@@ -379,6 +396,11 @@ impl Engine {
     }
 
     fn refresh_active_bindings(&mut self) {
+        if !self.foreground_allows_triggers() {
+            self.active_bindings.clear();
+            self.retained_starters.clear();
+            return;
+        }
         self.retained_starters = self
             .bindings
             .iter()

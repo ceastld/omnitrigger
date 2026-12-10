@@ -1,7 +1,8 @@
 //! 应用持久化边界。纯核心无需了解文件格式或用户目录。
 use omnitrigger_core::{
-    Activation, Button, Engine, KeyboardMatching, KeyboardPolicy, ModifierRequirement, MouseButton,
-    MouseModifierPolicy, ProcessScope, RegistrationError, TriggerSpec, WheelDirection, WheelPolicy,
+    Activation, Button, Engine, ExcludedApplications, KeyboardMatching, KeyboardPolicy,
+    ModifierRequirement, MouseButton, MouseModifierPolicy, ProcessScope, RegistrationError,
+    TriggerSpec, WheelDirection, WheelPolicy,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -33,7 +34,7 @@ pub(crate) use edit_history::{
 };
 
 static CUSTOM_PATH: OnceLock<PathBuf> = OnceLock::new();
-const CONFIG_VERSION: u32 = 24;
+const CONFIG_VERSION: u32 = 25;
 
 pub fn use_path(path: PathBuf) -> Result<(), String> {
     CUSTOM_PATH.set(path).map_err(|_| "配置路径已设置。".into())
@@ -76,6 +77,8 @@ struct Settings {
     app_sets: AppSets,
     #[serde(default, skip_serializing_if = "SceneDefinitions::is_empty")]
     scenes: SceneDefinitions,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    excluded_applications: Vec<String>,
     #[serde(rename = "bindings")]
     bindings: Vec<BindingDto>,
 }
@@ -969,7 +972,7 @@ pub fn path() -> PathBuf {
 }
 
 fn decode(text: &str) -> Result<Vec<Binding>, String> {
-    decode_with_definitions(text).map(|snapshot| snapshot.bindings)
+    decode_with_definitions(text).map(|snapshot| snapshot.configuration.bindings)
 }
 
 const DEFINITIONS_VERSION_ERROR: &str = "应用集合和场景需要版本 24 配置。";
@@ -981,10 +984,16 @@ struct Definitions {
     scenes: SceneDefinitions,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct TriggerConfiguration {
+    pub bindings: Vec<Binding>,
+    pub scenes: CompiledScenes,
+    pub excluded_applications: ExcludedApplications,
+}
+
 struct Snapshot {
     definitions: Definitions,
-    bindings: Vec<Binding>,
-    compiled: CompiledScenes,
+    configuration: TriggerConfiguration,
 }
 
 /// 解析配置并展开集合与场景引用；同时返回原文中的定义。
@@ -1002,8 +1011,12 @@ fn decode_with_definitions(text: &str) -> Result<Snapshot, String> {
             app_sets: settings.app_sets,
             scenes: settings.scenes,
         },
-        bindings,
-        compiled,
+        configuration: TriggerConfiguration {
+            bindings,
+            scenes: compiled,
+            excluded_applications: ExcludedApplications::new(settings.excluded_applications)
+                .map_err(|error| format!("全局触发器黑名单无效。{error}"))?,
+        },
     })
 }
 
@@ -1212,21 +1225,22 @@ pub fn load() -> Result<Vec<Binding>, String> {
 }
 
 pub(super) fn load_from(config_path: &Path) -> Result<Vec<Binding>, String> {
-    load_bindings_and_scenes(config_path, true).map(|(bindings, _)| bindings)
+    load_trigger_configuration(config_path, true).map(|configuration| configuration.bindings)
 }
 
-/// 从同一份文件解析绑定和场景；新配置档可在首次保存前使用内置默认值。
-pub(super) fn load_bindings_and_scenes(
+/// 从同一份文件读取触发器、场景和全局黑名单；首次保存前可使用内置配置。
+pub(super) fn load_trigger_configuration(
     path: &Path,
     allow_missing: bool,
-) -> Result<(Vec<Binding>, CompiledScenes), String> {
+) -> Result<TriggerConfiguration, String> {
     match std::fs::read_to_string(path) {
-        Ok(text) => {
-            let snapshot = decode_with_definitions(&text)?;
-            Ok((snapshot.bindings, snapshot.compiled))
-        }
+        Ok(text) => Ok(decode_with_definitions(&text)?.configuration),
         Err(error) if allow_missing && error.kind() == std::io::ErrorKind::NotFound => {
-            Ok((defaults(), CompiledScenes::default()))
+            Ok(TriggerConfiguration {
+                bindings: defaults(),
+                scenes: CompiledScenes::default(),
+                excluded_applications: ExcludedApplications::default(),
+            })
         }
         Err(error) => Err(format!("读取配置失败：{error}")),
     }
@@ -1238,11 +1252,6 @@ pub(super) fn wheel_references(bindings: &[Binding]) -> impl Iterator<Item = (u6
         ActionSpec::ShowWheel(reference) => Some((binding.spec.id, reference.wheel_id.as_str())),
         _ => None,
     })
-}
-
-/// 显式重载只接受可读取的文件。绑定和轮盘使用同一次读取的场景定义。
-pub fn reload_bindings_from(path: &Path) -> Result<(Vec<Binding>, CompiledScenes), String> {
-    load_bindings_and_scenes(path, false)
 }
 
 pub fn save(previous: &[Binding], bindings: &[Binding]) -> Result<(), TriggerError> {
@@ -1272,6 +1281,9 @@ fn parse(text: &str) -> Result<Settings, String> {
     if !matches!(settings.version, 1..=CONFIG_VERSION) {
         return Err("配置版本不受支持，原文件已保留。".into());
     }
+    if settings.version < 25 && !settings.excluded_applications.is_empty() {
+        return Err("全局触发器黑名单需要版本 25 配置。".into());
+    }
     Ok(settings)
 }
 
@@ -1300,13 +1312,21 @@ fn save_changes(
         Err(error) => return Err(format!("读取原配置失败，原文件已保留：{error}").into()),
     };
     // 集合与场景只在配置文件中编辑，保存时沿用原文件中的定义。
-    let (definitions, stored) = match &original {
+    let (definitions, stored, excluded_applications) = match &original {
         Some(original) => {
             let snapshot =
                 decode_with_definitions(original).map_err(TriggerError::ReloadRequired)?;
-            (snapshot.definitions, snapshot.bindings)
+            (
+                snapshot.definitions,
+                snapshot.configuration.bindings,
+                snapshot.configuration.excluded_applications,
+            )
         }
-        None => (Definitions::default(), defaults()),
+        None => (
+            Definitions::default(),
+            defaults(),
+            ExcludedApplications::default(),
+        ),
     };
     if !same_bindings(&stored, previous) {
         return Err(TriggerError::ReloadRequired(
@@ -1330,6 +1350,7 @@ fn save_changes(
         version: CONFIG_VERSION,
         app_sets: definitions.app_sets,
         scenes: definitions.scenes,
+        excluded_applications: excluded_applications.names().to_vec(),
         bindings: bindings.iter().map(Into::into).collect(),
     })
     .map_err(|e| e.to_string())?;
@@ -1345,13 +1366,64 @@ fn save_changes(
                 .into(),
         ));
     }
-    if let Some(original) = &original {
-        let settings = parse(original)?;
-        if settings.version < CONFIG_VERSION {
-            backup_legacy(destination, settings.version, original.as_bytes())?;
+    save_binding_document(destination, original.as_deref(), &text).map_err(Into::into)
+}
+
+pub(super) fn save_excluded_applications(
+    destination: &Path,
+    previous: &ExcludedApplications,
+    excluded_applications: &ExcludedApplications,
+) -> Result<(), String> {
+    let _lock = lock_config(destination, "热键")?;
+    let original = match std::fs::read_to_string(destination) {
+        Ok(original) => Some(original),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("读取原配置失败，原文件已保留：{error}")),
+    };
+    let mut document = if let Some(original) = original.as_deref() {
+        let current = decode_with_definitions(original)?.configuration;
+        if &current.excluded_applications != previous {
+            return Err("全局黑名单已在其他窗口或外部文件中修改，请先重新加载触发器配置。".into());
+        }
+        let mut document = parse(original)?;
+        if document.version < CONFIG_VERSION {
+            for binding in &current.bindings {
+                check_scope_names(binding)?;
+            }
+            document.bindings = current.bindings.iter().map(Into::into).collect();
+        }
+        document
+    } else {
+        if !previous.names().is_empty() {
+            return Err("热键配置文件已移除，请先恢复或重新加载触发器配置。".into());
+        }
+        Settings {
+            version: CONFIG_VERSION,
+            app_sets: AppSets::new(),
+            scenes: SceneDefinitions::new(),
+            excluded_applications: Vec::new(),
+            bindings: defaults().iter().map(Into::into).collect(),
+        }
+    };
+    document.version = CONFIG_VERSION;
+    document.excluded_applications = excluded_applications.names().to_vec();
+    let text = serde_json::to_string_pretty(&document).map_err(|error| error.to_string())?;
+    decode(&text)?;
+    save_binding_document(destination, original.as_deref(), text.as_bytes())
+}
+
+fn save_binding_document(
+    destination: &Path,
+    original: Option<&str>,
+    text: &[u8],
+) -> Result<(), String> {
+    if let Some(original) = original {
+        let version = parse(original)?.version;
+        if version < CONFIG_VERSION {
+            backup_legacy(destination, version, original.as_bytes())?;
         }
     }
-    save_editor_file(destination, original.as_deref(), &text).map_err(Into::into)
+    save_editor_file(destination, original, text)
 }
 
 fn same_bindings(left: &[Binding], right: &[Binding]) -> bool {
@@ -1610,6 +1682,7 @@ mod tests {
             version: CONFIG_VERSION,
             app_sets: AppSets::new(),
             scenes: SceneDefinitions::new(),
+            excluded_applications: Vec::new(),
             bindings: bindings.iter().map(Into::into).collect(),
         })
         .unwrap()
@@ -3398,31 +3471,96 @@ mod tests {
     }
 
     #[test]
+    fn excluded_applications_round_trip_with_legacy_bindings_and_survive_edits() {
+        let scratch = Scratch::new();
+        let path = scratch.config();
+        let original = json!({"version": 1, "bindings":[{
+            "id":1,"held":[{"kind":"key","value":20}],
+            "activation":{"kind":"press","value":{"kind":"key","value":87}},
+            "message":"本机动作","enabled":true
+        }]})
+        .to_string();
+        std::fs::write(&path, &original).unwrap();
+        let old = load_trigger_configuration(&path, false).unwrap();
+        let excluded = ExcludedApplications::new(vec!["GAME.exe".into()]).unwrap();
+        save_excluded_applications(&path, &old.excluded_applications, &excluded).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(path.with_file_name("bindings.json.v1.bak")).unwrap(),
+            original
+        );
+        let updated = load_trigger_configuration(&path, false).unwrap();
+        assert_eq!(updated.bindings, old.bindings);
+        assert_eq!(updated.excluded_applications.names(), ["game"]);
+
+        let mut edited = updated.bindings.clone();
+        edited[0].message = "保存触发器时保留名单".into();
+        save_changes(&path, &updated.bindings, &edited).unwrap();
+        assert_eq!(
+            load_trigger_configuration(&path, false)
+                .unwrap()
+                .excluded_applications,
+            excluded
+        );
+        assert!(
+            save_excluded_applications(&path, &ExcludedApplications::default(), &excluded).is_err()
+        );
+        save_excluded_applications(&path, &excluded, &ExcludedApplications::default()).unwrap();
+        let final_config = load_trigger_configuration(&path, false).unwrap();
+        assert_eq!(final_config.bindings, edited);
+        assert!(final_config.excluded_applications.names().is_empty());
+    }
+
+    #[test]
+    fn excluded_applications_reject_invalid_names_and_legacy_use() {
+        for (version, names, expected) in [
+            (24, vec!["game"], "版本 25"),
+            (25, vec!["Game", "GAME.exe"], "重复"),
+            (25, vec!["C:/Game.exe"], "进程名无效"),
+        ] {
+            let json = json!({"version": version, "excluded_applications": names, "bindings": []});
+            let error = decode(&json.to_string()).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
+    }
+
+    #[test]
     fn reload_requires_a_readable_file_and_tracks_external_repair() {
         let scratch = Scratch::new();
         let path = scratch.config();
-        assert!(reload_bindings_from(&path).is_err());
+        assert!(load_trigger_configuration(&path, false).is_err());
         assert_eq!(
-            load_bindings_and_scenes(&path, true).unwrap(),
-            (defaults(), CompiledScenes::default())
+            load_trigger_configuration(&path, true).unwrap(),
+            TriggerConfiguration {
+                bindings: defaults(),
+                scenes: CompiledScenes::default(),
+                excluded_applications: ExcludedApplications::default(),
+            }
         );
         assert!(!path.exists());
         std::fs::write(&path, "{").unwrap();
         assert_eq!(
-            load_bindings_and_scenes(&path, true).unwrap_err(),
-            reload_bindings_from(&path).unwrap_err()
+            load_trigger_configuration(&path, true).unwrap_err(),
+            load_trigger_configuration(&path, false).unwrap_err()
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
         let source = json!({"version":24, "bindings":[],
             "scenes":{"writing":{"process_scope":{"allow":["editor"]}}}})
         .to_string();
         std::fs::write(&path, &source).unwrap();
-        let (bindings, scenes) = reload_bindings_from(&path).unwrap();
-        assert!(bindings.is_empty());
-        assert_eq!(scenes.get("writing").unwrap().foreground.allow, ["editor"]);
+        let configuration = load_trigger_configuration(&path, false).unwrap();
+        assert!(configuration.bindings.is_empty());
         assert_eq!(
-            load_bindings_and_scenes(&path, true).unwrap(),
-            (bindings, scenes)
+            configuration
+                .scenes
+                .get("writing")
+                .unwrap()
+                .foreground
+                .allow,
+            ["editor"]
+        );
+        assert_eq!(
+            load_trigger_configuration(&path, true).unwrap(),
+            configuration
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
     }

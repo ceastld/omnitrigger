@@ -1,10 +1,15 @@
 //! 设置页提供日常应用和配置管理选项。
-use crate::{appearance::Mode, caption, card, heading, icon, profiles, theme, Page, Workspace};
-use gpui::{div, prelude::*, px, Context, Div, FocusHandle, FontWeight, Window};
+use crate::{
+    appearance::Mode, caption, card, heading, icon, message_input::MessageInput, profiles,
+    settings, theme, Page, Workspace,
+};
+use gpui::{div, prelude::*, px, Context, Div, Entity, FocusHandle, FontWeight, Window};
+use omnitrigger_core::ExcludedApplications;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SettingsSection {
     LoginStartup,
+    ExcludedApplications,
     Theme,
     Backup,
     Profiles,
@@ -12,8 +17,9 @@ pub(super) enum SettingsSection {
 }
 
 impl SettingsSection {
-    pub(super) const ALL: [Self; 5] = [
+    pub(super) const ALL: [Self; 6] = [
         Self::LoginStartup,
+        Self::ExcludedApplications,
         Self::Theme,
         Self::Backup,
         Self::Profiles,
@@ -22,7 +28,7 @@ impl SettingsSection {
 
     pub(super) fn available(self, standard_config: bool, test_data: bool) -> bool {
         match self {
-            Self::Theme | Self::Backup => true,
+            Self::Theme | Self::Backup | Self::ExcludedApplications => true,
             Self::Profiles => standard_config || !test_data,
             Self::LoginStartup | Self::Updates => !test_data,
         }
@@ -31,6 +37,7 @@ impl SettingsSection {
     pub(super) fn title(self) -> &'static str {
         match self {
             Self::LoginStartup => "开机自启",
+            Self::ExcludedApplications => "全局触发器黑名单",
             Self::Theme => "颜色主题",
             Self::Backup => "配置备份",
             Self::Profiles => "测试配置",
@@ -54,6 +61,46 @@ impl LoginStartupUi {
             busy: false,
             error: None,
         }
+    }
+}
+
+pub(super) struct ExcludedApplicationsUi {
+    saved: ExcludedApplications,
+    input: Entity<MessageInput>,
+    result: Option<Result<(), String>>,
+}
+
+impl ExcludedApplicationsUi {
+    pub(super) fn new(saved: ExcludedApplications, cx: &mut Context<Workspace>) -> Self {
+        let input = cx.new(|cx| {
+            let mut input = MessageInput::new(cx);
+            input.set_placeholder("例如 game.exe");
+            input.set_text(saved.names().join("; "), cx);
+            input
+        });
+        cx.observe(&input, |_, _, cx| cx.notify()).detach();
+        Self {
+            saved,
+            input,
+            result: None,
+        }
+    }
+
+    pub(super) fn saved(&self) -> &ExcludedApplications {
+        &self.saved
+    }
+
+    pub(super) fn load(&mut self, saved: ExcludedApplications, cx: &mut Context<Workspace>) {
+        if self.saved != saved {
+            self.set_saved(saved, cx);
+        }
+        self.result = None;
+    }
+
+    fn set_saved(&mut self, saved: ExcludedApplications, cx: &mut Context<Workspace>) {
+        self.input
+            .update(cx, |input, cx| input.set_text(saved.names().join("; "), cx));
+        self.saved = saved;
     }
 }
 
@@ -378,6 +425,89 @@ impl Workspace {
         )
     }
 
+    fn save_excluded_applications(&mut self, cx: &mut Context<Self>) {
+        let state = &mut self.excluded_applications;
+        let names = state
+            .input
+            .read(cx)
+            .text_ref()
+            .split(';')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let result = ExcludedApplications::new(names)
+            .map_err(|error| error.to_string())
+            .and_then(|excluded| {
+                if excluded != state.saved {
+                    settings::save_excluded_applications(
+                        &settings::path(),
+                        &state.saved,
+                        &excluded,
+                    )?;
+                }
+                Ok(excluded)
+            });
+        match result {
+            Ok(excluded) => {
+                let changed = excluded != state.saved;
+                state.set_saved(excluded, cx);
+                state.result = Some(Ok(()));
+                if changed {
+                    self.sync_bindings();
+                }
+            }
+            Err(error) => state.result = Some(Err(error)),
+        }
+        cx.notify();
+    }
+
+    fn render_excluded_applications(&self, cx: &mut Context<Self>) -> Div {
+        let state = &self.excluded_applications;
+        card()
+            .p(px(18.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(SettingsSection::ExcludedApplications.title()),
+            )
+            .child(caption(
+                "这些程序位于前台时，暂停当前配置档的键盘和鼠标触发器。填写进程文件名，用英文分号分隔。留空则清除名单。",
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(div().flex_1().min_w_0().child(state.input.clone()))
+                    .child(
+                        theme::button(
+                            "save-excluded-applications",
+                            "保存黑名单",
+                            theme::Tone::Secondary,
+                            true,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.save_excluded_applications(cx))),
+                    )
+                    .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                        if !event.is_held && event.keystroke.key == "enter" {
+                            cx.stop_propagation();
+                            this.save_excluded_applications(cx);
+                        }
+                    })),
+            )
+            .when_some(state.result.as_ref(), |el, result| match result {
+                Ok(()) if state.input.read(cx).text_ref() == state.saved.names().join("; ") => {
+                    el.child(caption("已保存"))
+                }
+                Ok(()) => el,
+                Err(error) => el.child(caption(error.clone()).text_color(theme::rgb(theme::DANGER))),
+            })
+    }
+
     fn choose_theme(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         match crate::appearance::save(&crate::settings::path(), mode) {
             Ok(()) => {
@@ -505,6 +635,9 @@ impl Workspace {
             .child(header)
             .when(show_section(SettingsSection::LoginStartup), |el| {
                 el.child(self.render_login_startup(window, cx))
+            })
+            .when(show_section(SettingsSection::ExcludedApplications), |el| {
+                el.child(self.render_excluded_applications(cx))
             })
             .children(test_profiles)
             .when(show_section(SettingsSection::Backup), |el| {

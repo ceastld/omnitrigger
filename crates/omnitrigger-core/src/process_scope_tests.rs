@@ -201,6 +201,128 @@ fn shell_context_retained_capture_and_tap_scopes_are_independent_from_action_sco
 }
 
 #[test]
+fn excluded_applications_block_scoped_fallback_and_wheel_triggers() {
+    let global = press(1, scope(&[], &[]));
+    let scoped = press(2, scope(&["game"], &[]));
+    let wheel = TriggerSpec {
+        id: 3,
+        held: vec![],
+        activation: Activation::Wheel(WheelDirection::Up),
+        ..global.clone()
+    };
+    let bindings = vec![global, scoped, wheel];
+    let mut engine = Engine::new(vec![]).unwrap();
+    engine
+        .replace_trigger_configuration(
+            bindings.clone(),
+            ExcludedApplications::new(vec!["GAME.exe".into()]).unwrap(),
+        )
+        .unwrap();
+    assert!(engine.needs_process_context());
+    let scroll = InputKind::Wheel {
+        axis: Axis::Vertical,
+        delta: 120,
+    };
+    for process in [None, Some("Game.EXE")] {
+        engine.set_foreground_process(process).unwrap();
+        for kind in [
+            InputKind::Down(CAPS),
+            InputKind::Down(K),
+            InputKind::Up(K),
+            InputKind::Up(CAPS),
+            scroll,
+        ] {
+            assert_eq!(input(&mut engine, kind), Decision::default());
+        }
+    }
+    engine.set_foreground_process(Some("other")).unwrap();
+    assert_eq!(chord(&mut engine), vec![1]);
+    assert_eq!(input(&mut engine, scroll).triggered, vec![3]);
+
+    engine.set_foreground_process(Some("game")).unwrap();
+    engine
+        .replace_trigger_configuration(bindings, ExcludedApplications::default())
+        .unwrap();
+    assert_eq!(chord(&mut engine), vec![2]);
+}
+
+#[test]
+fn entering_an_excluded_application_cancels_a_hold_and_drains_its_releases() {
+    let mut hold = press(1, ProcessScope::default());
+    hold.activation = Activation::Hold {
+        button: K,
+        duration_ms: 100,
+    };
+    let mut engine = Engine::new(vec![]).unwrap();
+    engine
+        .replace_trigger_configuration(
+            vec![hold],
+            ExcludedApplications::new(vec!["game".into()]).unwrap(),
+        )
+        .unwrap();
+    engine.set_foreground_process(Some("editor")).unwrap();
+    assert!(input(&mut engine, InputKind::Down(CAPS)).consume);
+    assert!(input(&mut engine, InputKind::Down(K)).consume);
+    assert_eq!(engine.next_deadline_ms(), Some(100));
+    engine.switch_foreground();
+    engine
+        .resolve_foreground_context(Some("game"), WindowRole::Application)
+        .unwrap();
+    assert_eq!(engine.advance_time(200), Decision::default());
+    assert!(input(&mut engine, InputKind::Down(K)).consume);
+    assert!(input(&mut engine, InputKind::Up(K)).consume);
+    assert!(input(&mut engine, InputKind::Up(CAPS)).consume);
+    assert_eq!(
+        input(&mut engine, InputKind::Down(CAPS)),
+        Decision::default()
+    );
+    assert_eq!(input(&mut engine, InputKind::Up(CAPS)), Decision::default());
+}
+
+#[test]
+fn excluded_applications_cancel_retained_prefixes_without_restoring_them() {
+    let mut binding = press(1, ProcessScope::default());
+    binding.keyboard = KeyboardPolicy {
+        matching: KeyboardMatching::Captured { priority: 0 },
+        retained_prefix: Some(Box::new(RetainedPrefix {
+            key: CAPS,
+            capture_scope: ProcessScope::default(),
+            quiet_ms: 0,
+            fast_ms: 0,
+            block_with_primary_mouse: false,
+        })),
+        restore_on_tap: true,
+        ..Default::default()
+    };
+    let mut engine = Engine::new(vec![]).unwrap();
+    engine
+        .replace_trigger_configuration(
+            vec![binding],
+            ExcludedApplications::new(vec!["game".into()]).unwrap(),
+        )
+        .unwrap();
+    engine.set_foreground_process(Some("game")).unwrap();
+    assert_eq!(
+        input(&mut engine, InputKind::Down(CAPS)),
+        Decision::default()
+    );
+    assert_eq!(input(&mut engine, InputKind::Up(CAPS)), Decision::default());
+    engine.set_foreground_process(Some("editor")).unwrap();
+    assert!(input(&mut engine, InputKind::Down(CAPS)).consume);
+    assert_eq!(input(&mut engine, InputKind::Down(K)).triggered, vec![1]);
+    assert!(input(&mut engine, InputKind::Up(K)).consume);
+    engine.switch_foreground();
+    engine
+        .resolve_foreground_context(Some("game"), WindowRole::Application)
+        .unwrap();
+    assert_eq!(input(&mut engine, InputKind::Down(K)), Decision::default());
+    assert_eq!(input(&mut engine, InputKind::Up(K)), Decision::default());
+    let release = input(&mut engine, InputKind::Up(CAPS));
+    assert!(release.consume);
+    assert!(release.replay.is_empty());
+}
+
+#[test]
 fn application_override_and_global_fallback_ignore_registration_order() {
     for reverse in [false, true] {
         let mut bindings = vec![

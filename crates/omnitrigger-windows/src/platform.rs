@@ -1120,7 +1120,9 @@ impl ThreadState {
 
     fn command(&mut self, command: BackendCommand) {
         let cancelled_by = match &command {
-            BackendCommand::SetBindings(_) => HoldOutcome::Configuration,
+            BackendCommand::SetBindings(_) | BackendCommand::SetTriggerConfiguration { .. } => {
+                HoldOutcome::Configuration
+            }
             BackendCommand::StartRecording | BackendCommand::CancelRecording => {
                 HoldOutcome::Recording
             }
@@ -1140,40 +1142,11 @@ impl ThreadState {
                 self.replay.owned_left_request(*request, preheld);
                 return;
             }
-            BackendCommand::SetBindings(bindings) => {
-                if self.recording.is_some() {
-                    self.notify(BackendEvent::Error("请先结束录制，再更新触发器".into()));
-                } else {
-                    let hold_specs = bindings
-                        .iter()
-                        .filter(|binding| {
-                            matches!(
-                                binding.activation,
-                                omnitrigger_core::Activation::Hold { .. }
-                            )
-                        })
-                        .cloned()
-                        .collect();
-                    let has_gesture = bindings.iter().any(|binding| {
-                        matches!(
-                            binding.activation,
-                            omnitrigger_core::Activation::Gesture { .. }
-                        )
-                    });
-                    match self.with_engine(|engine| engine.replace_bindings(bindings)) {
-                        Ok(cancelled) => {
-                            self.process_resolved = false;
-                            self.hold_specs = hold_specs;
-                            if has_gesture {
-                                self.ensure_gesture_trail();
-                            }
-                            self.cancel_queued_replay();
-                            self.forward_cancelled_drags(cancelled);
-                        }
-                        Err(error) => self.notify(BackendEvent::Error(error.to_string())),
-                    }
-                }
-            }
+            BackendCommand::SetBindings(bindings) => self.set_trigger_configuration(bindings, None),
+            BackendCommand::SetTriggerConfiguration {
+                bindings,
+                excluded_applications,
+            } => self.set_trigger_configuration(bindings, Some(excluded_applications)),
             BackendCommand::StartRecording => {
                 if !self.recording_consumed.is_empty() {
                     self.notify(BackendEvent::Error("请先松开上次录制中按住的按键".into()));
@@ -1224,6 +1197,48 @@ impl ThreadState {
             BackendCommand::Shutdown => {}
         }
         self.observe_hold(self.now_ms(), &Decision::default(), cancelled_by);
+    }
+
+    fn set_trigger_configuration(
+        &mut self,
+        bindings: Vec<TriggerSpec>,
+        excluded_applications: Option<omnitrigger_core::ExcludedApplications>,
+    ) {
+        if self.recording.is_some() {
+            self.notify(BackendEvent::Error("请先结束录制，再更新触发器".into()));
+        } else {
+            let hold_specs = bindings
+                .iter()
+                .filter(|binding| {
+                    matches!(
+                        binding.activation,
+                        omnitrigger_core::Activation::Hold { .. }
+                    )
+                })
+                .cloned()
+                .collect();
+            let has_gesture = bindings.iter().any(|binding| {
+                matches!(
+                    binding.activation,
+                    omnitrigger_core::Activation::Gesture { .. }
+                )
+            });
+            match self.with_engine(|engine| match excluded_applications {
+                Some(exclusions) => engine.replace_trigger_configuration(bindings, exclusions),
+                None => engine.replace_bindings(bindings),
+            }) {
+                Ok(cancelled) => {
+                    self.process_resolved = false;
+                    self.hold_specs = hold_specs;
+                    if has_gesture {
+                        self.ensure_gesture_trail();
+                    }
+                    self.cancel_queued_replay();
+                    self.forward_cancelled_drags(cancelled);
+                }
+                Err(error) => self.notify(BackendEvent::Error(error.to_string())),
+            }
+        }
     }
 
     fn cancel_recording(&mut self) {

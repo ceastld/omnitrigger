@@ -253,6 +253,7 @@ pub(super) struct WheelSnapshot {
     pub wheels: Wheels,
     pub bindings: Vec<crate::settings::Binding>,
     pub scenes: CompiledScenes,
+    pub excluded_applications: omnitrigger_core::ExcludedApplications,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -306,12 +307,13 @@ impl Wheels {
         let _wheels_lock =
             crate::settings::lock_config(&config_path.with_file_name("wheels.json"), "轮盘")?;
         let wheels = Self::read(config_path, self == &Self::default())?;
-        let (bindings, scenes) =
-            crate::settings::load_bindings_and_scenes(config_path, allow_missing_bindings)?;
+        let configuration =
+            crate::settings::load_trigger_configuration(config_path, allow_missing_bindings)?;
         Ok(WheelSnapshot {
             wheels,
-            bindings,
-            scenes,
+            bindings: configuration.bindings,
+            scenes: configuration.scenes,
+            excluded_applications: configuration.excluded_applications,
         })
     }
 

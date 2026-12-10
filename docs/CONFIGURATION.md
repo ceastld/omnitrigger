@@ -33,7 +33,7 @@ OmniTrigger 正在保存热键或轮盘、或正在导入这两份文件时，�
 
 恢复的 `browser-connector.json` 可以使用带 BOM 的 UTF-8。应用读取内置浏览器动作的 `connection.json` 和 `--browser-action` 指定的动作文件时也接受这种编码。
 
-`bindings.json` 读取兼容版本 1–24，保存使用版本 24；首次保存旧配置前创建 `bindings.json.v<旧版本>.bak` 备份，备份失败不会覆盖原配置。版本 8 增加 `invoke` 动作引用，版本 9 增加 `browser` 浏览器动作，版本 10 增加 `process_scope`，版本 11 增加 `keyboard` 专用层与重复策略，版本 12 增加显式捕获集合匹配，版本 13 增加快捷键按下时序，版本 14 增加保留原功能的键盘层，版本 15 增加显式窗口上下文范围，版本 16 增加逐事件滚轮策略，版本 17 增加独立指针窗口范围，版本 18 增加鼠标修饰键观察匹配，版本 19 增加显示器单像素边界，版本 20 增加鼠标匹配顺序，版本 21 增加鼠标捕获会话引用，版本 22 增加无 Ctrl/Shift/Alt 的鼠标透传观察，版本 23 增加逐事件修饰快照，版本 24 增加命名应用集合与场景。回退旧程序时需恢复对应备份。
+`bindings.json` 读取兼容版本 1–25，保存使用版本 25；首次保存旧配置前创建 `bindings.json.v<旧版本>.bak` 备份，备份失败不会覆盖原配置。版本 8 增加 `invoke` 动作引用，版本 9 增加 `browser` 浏览器动作，版本 10 增加 `process_scope`，版本 11 增加 `keyboard` 专用层与重复策略，版本 12 增加显式捕获集合匹配，版本 13 增加快捷键按下时序，版本 14 增加保留原功能的键盘层，版本 15 增加显式窗口上下文范围，版本 16 增加逐事件滚轮策略，版本 17 增加独立指针窗口范围，版本 18 增加鼠标修饰键观察匹配，版本 19 增加显示器单像素边界，版本 20 增加鼠标匹配顺序，版本 21 增加鼠标捕获会话引用，版本 22 增加无 Ctrl/Shift/Alt 的鼠标透传观察，版本 23 增加逐事件修饰快照，版本 24 增加命名应用集合与场景，版本 25 增加全局触发器黑名单。回退旧程序时需恢复对应备份。
 
 版本 23 的 `keyboard.matching.kind=mouse_sampled` 只支持空 `held` 的鼠标按下或滚轮。`policy` 必须明确填写 `required`、`allow_other_modifiers`、`allow_extra_passed_keys` 和 `allow_extra_passed_mouse`，不推断放行策略。`required` 可为 `no_control_shift_alt`、`shift`、`control`、`alt` 或明确左右侧的 `left_shift/right_shift/left_control/right_control/left_alt/right_alt/left_windows/right_windows`。泛型要求接受任一侧或双侧；`no_control_shift_alt` 排除全部 Ctrl/Shift/Alt，是否允许 Win 由 `allow_other_modifiers` 决定。
 
@@ -89,7 +89,23 @@ Windows 在 Hook 外解析同一点的窗口、进程和角色，并前后核验
 
 动作包引用保存 `package_id`、`action_id`、`action_version` 与 JSON 对象 `input`。保存配置只验证调用结构；运行时解析包与动作版本。包缺失或不兼容时保留原引用及参数，将对应绑定标记不可用，不静默改为其他动作。包清单的 `schema_version`、包发布 `version`、动作契约 `version` 与绑定文件版本独立，详见[动作包说明](ACTION_PACKAGES.md)。
 
-### 应用集合与场景
+### 全局触发器黑名单
+
+打开「设置 → 全局触发器黑名单」，填入需要统一停用触发的程序文件名，多个名称用英文分号分隔。当前配置档在这些程序位于前台时暂停所有已注册的键盘和鼠标触发器，包括呼出面板、轮盘或搜索的绑定。切换到名单外的程序后自动恢复匹配。单条触发器的白名单和场景仍受全局黑名单约束。
+
+单条规则的前台范围和指针窗口范围可以分别限定适用场景。例如只在浏览器切换标签，或只在指针位于某应用时调整窗口。多个触发器共用的业务范围可以用场景表达。全局名单按前台进程判断，也可在 `bindings.json` 顶层配置。
+
+```json
+{
+  "version": 25,
+  "excluded_applications": ["game.exe", "vmware.exe"],
+  "bindings": []
+}
+```
+
+名单最多 64 项，忽略大小写，可省略 `.exe`。省略字段或清空名单即可取消全局排除。配置了名单时，触发器会等待前台进程识别完成。切换前台会取消未完成的触发，已经消费的按键仍按原规则收尾。设置中的录制和手动运行动作可以继续使用。
+
+## 应用集合与场景
 
 版本 24 可在配置顶层定义两类命名常量，供多条绑定引用，避免在各处重复书写同一组名单：
 

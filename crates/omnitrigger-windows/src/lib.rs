@@ -330,6 +330,10 @@ pub enum BackendCommand {
     #[cfg(windows)]
     OwnedLeftInput(Box<owned_left_input::OwnedLeftRequest>),
     SetBindings(Vec<TriggerSpec>),
+    SetTriggerConfiguration {
+        bindings: Vec<TriggerSpec>,
+        excluded_applications: omnitrigger_core::ExcludedApplications,
+    },
     StartRecording,
     CancelRecording,
     SetEnabled(bool),

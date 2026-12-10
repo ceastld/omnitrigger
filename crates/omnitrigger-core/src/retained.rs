@@ -45,7 +45,7 @@ impl Engine {
         });
         let held_prefix = self.held_retained_prefix;
         let decision = self.set_foreground_context(name, role)?;
-        self.held_retained_prefix = held_prefix;
+        self.held_retained_prefix = held_prefix.filter(|_| self.foreground_allows_triggers());
         // 让新窗口中已经按下的前缀继续等待首个末键，同时按新进程范围匹配。
         if let Some(session) = fresh_prefix
             && self.retained.is_none()
