@@ -1492,15 +1492,16 @@ pub fn editor_stage(
             let is_hovered = hovered == Some(cell) && !is_selected;
             let ready = slot.is_none_or(&ready);
             let target = moving && !is_selected;
+            let empty = theme::resolve_color(theme::SURFACE);
             let base = match (is_selected, slot) {
-                (true, _) => theme::mix(color, 0x1c1f26, 0.24),
-                (false, Some(_)) => 0x262b34,
-                (false, None) => 0x1c1f26,
+                (true, _) => theme::mix(theme::resolve_color(color), empty, 0.24),
+                (false, Some(_)) => theme::resolve_color(theme::SURFACE_HI),
+                (false, None) => empty,
             };
-            let fill = if is_hovered {
-                theme::mix(0xffffff, base, 0.12)
-            } else {
-                base
+            let fill = match (is_hovered, theme::is_dark()) {
+                (true, true) => theme::mix(0xffffff, base, 0.08),
+                (true, false) => theme::mix(0x000000, base, 0.05),
+                (false, _) => base,
             };
             let (edge, edge_width) = if is_selected {
                 (theme::hsla(color, 1.), 2.)
@@ -1509,12 +1510,12 @@ pub fn editor_stage(
             } else if target {
                 (theme::hsla(color, 0.45), 1.)
             } else {
-                (rgb(0x2a2f38).into(), 1.)
+                (rgb(theme::BACKGROUND).into(), 1.5)
             };
             cells.push(EditorCell {
                 band,
                 span: (middle - half, middle + half),
-                fill: rgb(fill).into(),
+                fill: gpui::rgb(fill).into(),
                 edge,
                 edge_width,
                 dashed: target && slot.is_none(),
@@ -1533,7 +1534,7 @@ pub fn editor_stage(
                     .truncate()
                     .text_size(px(if ring_geometry.0 > 12 { 11. } else { 13. }))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(if ready { 0xe8eaee } else { theme::TEXT_DIM }))
+                    .text_color(rgb(if ready { theme::TEXT } else { theme::TEXT_DIM }))
                     .child(definition.slots[slot].label.clone()),
                 None => div()
                     .text_size(px(16.))
@@ -1541,7 +1542,7 @@ pub fn editor_stage(
                     .text_color(rgb(if is_selected || is_hovered {
                         theme::TEXT_DIM
                     } else {
-                        0x3f4652
+                        theme::BORDER_HI
                     }))
                     .child("+"),
             };
@@ -1571,7 +1572,7 @@ pub fn editor_stage(
         .top(px(center - hub_radius))
         .size(px(hub_radius * 2.))
         .rounded_full()
-        .bg(rgb(0x101216))
+        .bg(rgb(theme::INSPECTOR))
         .border_2()
         .border_color(theme::hsla(color, 0.9))
         .flex()
@@ -1586,13 +1587,13 @@ pub fn editor_stage(
                 .text_center()
                 .text_size(px(14.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(0xe8eaee))
+                .text_color(rgb(theme::TEXT))
                 .child(title),
         )
         .child(
             div()
                 .text_size(px(10.5))
-                .text_color(rgb(0x8b93a1))
+                .text_color(rgb(theme::TEXT_DIM))
                 .child(subtitle),
         );
     let disc_radius = EDITOR_DISC * scale;
@@ -1607,9 +1608,9 @@ pub fn editor_stage(
                 .top(px(center - disc_radius))
                 .size(px(disc_radius * 2.))
                 .rounded_full()
-                .bg(rgb(0x181b21))
+                .bg(rgb(theme::BACKGROUND))
                 .border_1()
-                .border_color(rgb(0x252a33)),
+                .border_color(rgb(theme::BORDER)),
         )
         .child(
             canvas(

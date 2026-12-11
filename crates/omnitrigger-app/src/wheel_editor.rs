@@ -20,11 +20,11 @@ const STAGE_RANGE: (f32, f32) = (340., 540.);
 /// 右侧面板宽度；面板文字保持单行短句，避免滚动列中自动换行被量高。
 const PANEL_WIDTH: f32 = 360.;
 /// 编辑页的分隔线、说明文字与色块，与轮盘舞台的平面配色一致。
-const LINE: u32 = 0x22262e;
-const MUTED: u32 = 0x8b93a1;
-const FAINT: u32 = 0x6f7785;
-const TILE: u32 = 0x1b1f26;
-const TILE_EDGE: u32 = 0x2f3540;
+const LINE: u32 = theme::DIVIDER;
+const MUTED: u32 = theme::TEXT_MUTED;
+const FAINT: u32 = theme::TEXT_FAINT;
+const TILE: u32 = theme::ROW;
+const TILE_EDGE: u32 = theme::BORDER;
 
 fn accent_color(accent: WheelAccent) -> u32 {
     match accent {
@@ -586,10 +586,18 @@ impl Workspace {
                         .px(px(14.))
                         .py(px(8.))
                         .rounded(px(10.))
-                        .bg(rgb(theme::mix(tint, 0x14161b, 0.12)))
+                        .bg(rgb(theme::mix(
+                            theme::resolve_color(tint),
+                            theme::resolve_color(theme::SIDEBAR),
+                            0.12,
+                        )))
                         .border_1()
                         .border_color(theme::hsla(tint, 0.45))
-                        .text_color(rgb(theme::mix(tint, 0xffffff, 0.55)))
+                        .text_color(rgb(if theme::is_dark() {
+                            theme::mix(tint, 0xffffff, 0.55)
+                        } else {
+                            theme::resolve_color(tint)
+                        }))
                         .text_size(px(13.))
                         .child(format!("点选新位置，“{name}”会移过去（有动作就互换）"))
                         .child(link("cancel-wheel-move", "取消").on_click(
@@ -1054,7 +1062,11 @@ impl Workspace {
                         el.cursor_pointer().hover(|style| {
                             style
                                 .border_color(theme::hsla(tint, 0.9))
-                                .bg(rgb(theme::mix(tint, TILE, 0.08)))
+                                .bg(rgb(theme::mix(
+                                    theme::resolve_color(tint),
+                                    theme::resolve_color(TILE),
+                                    0.08,
+                                )))
                         })
                     })
                     .child(div().min_w_0().truncate().child(*name))

@@ -106,27 +106,66 @@ impl ExcludedApplicationsUi {
 
 fn preview(dark: bool) -> Div {
     // 缩略图显示选项本身的颜色，不随当前主题反转。
-    let background = gpui::rgb(if dark { 0x1c1e25 } else { 0xf4f5f7 });
-    let panel = gpui::rgb(if dark { 0x2c303b } else { 0xe0e4ea });
-    let line = gpui::rgb(if dark { 0x778192 } else { 0xa0a8b5 });
+    let color = |token: u32| {
+        gpui::rgb(if dark {
+            token
+        } else {
+            theme::light_color(token)
+        })
+    };
+    let row = || {
+        div()
+            .h(px(9.))
+            .w_full()
+            .rounded(px(3.))
+            .bg(color(theme::ROW))
+    };
     div()
         .h(px(80.))
         .w_full()
-        .rounded(px(6.))
+        .rounded(px(8.))
         .overflow_hidden()
-        .bg(background)
+        .border_1()
+        .border_color(color(theme::BORDER))
+        .bg(color(theme::BACKGROUND))
         .flex()
-        .child(div().w(px(28.)).h_full().bg(panel))
+        .child(
+            div()
+                .w(px(30.))
+                .h_full()
+                .p(px(5.))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .bg(color(theme::SIDEBAR))
+                .child(div().h(px(6.)).rounded(px(2.)).bg(color(theme::SELECTED)))
+                .child(div().h(px(6.)).rounded(px(2.)).bg(color(theme::SURFACE))),
+        )
         .child(
             div()
                 .flex_1()
-                .p(px(12.))
+                .p(px(10.))
                 .flex()
                 .flex_col()
-                .gap(px(8.))
-                .child(div().h(px(5.)).w(px(46.)).rounded(px(2.)).bg(line))
-                .child(div().h(px(8.)).w_full().rounded(px(2.)).bg(panel))
-                .child(div().h(px(8.)).w_full().rounded(px(2.)).bg(panel)),
+                .gap(px(6.))
+                .child(
+                    div()
+                        .h(px(5.))
+                        .w(px(40.))
+                        .rounded(px(2.))
+                        .bg(color(theme::TEXT_FAINT)),
+                )
+                .child(row())
+                .child(
+                    div()
+                        .h(px(9.))
+                        .w_full()
+                        .rounded(px(3.))
+                        .bg(color(theme::SELECTED))
+                        .border_1()
+                        .border_color(color(theme::ACCENT_LINE)),
+                )
+                .child(row()),
         )
 }
 

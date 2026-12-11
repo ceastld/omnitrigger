@@ -4617,6 +4617,13 @@ impl Workspace {
         let panel_combo = panel_binding
             .map(|b| omnitrigger_windows::format_trigger(&b.spec))
             .unwrap_or_else(|| "未设置快捷键".into());
+        // The full combo, including hold/press details, lives in the tooltip.
+        let panel_combo_short = panel_combo
+            .split('（')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         let record_enabled = listener == Listener::Listening;
         let record_label = if record_enabled {
             "录制触发面板快捷键"
@@ -4631,6 +4638,8 @@ impl Workspace {
             }
         }
         let panel = div()
+            .w_full()
+            .min_w_0()
             .h(px(32.))
             .flex()
             .items_center()
@@ -4671,12 +4680,14 @@ impl Workspace {
                     .gap(px(5.))
                     .child(
                         div()
+                            .flex_1()
                             .min_w_0()
+                            .text_right()
                             .truncate()
                             .font_family(theme::MONO_FONT)
                             .text_size(px(10.5))
                             .text_color(rgb(theme::TEXT_DIM))
-                            .child(panel_combo),
+                            .child(panel_combo_short),
                     )
                     .when(record_enabled, |el| {
                         el.child(icon(Icon::Record, 11., theme::TEXT_FAINT))
@@ -6086,8 +6097,8 @@ impl Render for Toast {
             .rounded(px(14.))
             .bg(theme::gradient(
                 160.,
-                hsla(0x171b28, 1.),
-                hsla(0x0c0e15, 1.),
+                hsla(theme::SURFACE, 1.),
+                hsla(theme::INSPECTOR, 1.),
             ))
             .border_1()
             .border_color(if preview {

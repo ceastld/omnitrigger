@@ -52,9 +52,9 @@ const FRAME: Duration = Duration::from_millis(12);
 const FADE: Duration = Duration::from_millis(220);
 const FRAME_TIMER: usize = 1;
 const FADE_TIMER: usize = 2;
-/// 绘制中与识别成功的颜色（薄荷绿），以及未匹配时的颜色（琥珀色）。
-const ACTIVE: u32 = 0x83c8b5;
-const UNMATCHED: u32 = 0xe3b977;
+/// 绘制中与识别成功的颜色（天蓝），以及未匹配时的颜色（琥珀色），与应用主题一致。
+const ACTIVE: u32 = 0x6ea8fe;
+const UNMATCHED: u32 = 0xf0b45a;
 const OUTLINE: u32 = 0x10141a;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

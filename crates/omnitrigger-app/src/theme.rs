@@ -809,8 +809,8 @@ mod tests {
     fn effective_mode_resolves_both_gpui_and_native_colors() {
         let previous = is_dark();
         apply(Mode::Light, WindowAppearance::Dark);
-        assert_eq!(resolve_color(BACKGROUND), 0xf7f8fa);
-        assert_eq!(rgb(BACKGROUND), gpui::rgb(0xf7f8fa));
+        assert_eq!(resolve_color(BACKGROUND), 0xf9fafb);
+        assert_eq!(rgb(BACKGROUND), gpui::rgb(0xf9fafb));
         let translucent = hsla(BACKGROUND, 0.4);
         assert_eq!(translucent.a, 0.4);
         apply(Mode::Dark, WindowAppearance::Light);
