@@ -100,3 +100,31 @@ npm run check
 TypeScript 5.9.3 仅为开发依赖；严格检查保留 ES2020 与 types:[]，不向 Script 添加 DOM 或 Node 全局。
 
 作者类型环境由同包 `sdk/api.d.ts` 提供同步 `ScriptMain` / `ScriptContext`，移动时保留该文件及 `jsconfig.json`。配置使用 `moduleDetection:"force"` 隔离两个旧 `.js` 入口的类型作用域，不改变函数体协议或运行代码。统一检查器不执行模块；旧函数体入口会保留 `legacy_function_body_protocol` 标记，因此类型通过不能当作实际加载、宿主能力或打开/搜索效果已经验证。
+
+## 只读搜索当前选区
+
+`search-current-selection`（Node默认入口）和`search-current-selection-script`（同步命名main）先调用原目标的`readSelectionText({overflow:'truncate'})`，读取成功后复用包内URI模块与既有默认新标签工作流。旧web-search/open-or-search的复制行为保持原合同。
+
+输入必须明确提供已连接的`profile`、对应`sessionId`和普通浏览器`windowId`；`timeoutMs`默认10000，范围1–60000。`uriMode`可显式选legacy-v2或iri-v3；省略时只允许两模式产生相同URL的查询，结果不同返回search_uri_mode_required。查询固定使用Google HK模板。调用文件的空input只展示引用，实际执行前需填写从浏览器连接与窗口列表核对的值。
+
+读取最多128个UTF-16单元，保留API的truncated标记；拆开代理对、provider不可用、原目标/选区变化、取消和超时均明确失败，不搜索替代数据。成功`text:''`则提交同一模板的空查询；空白和换行按原文处理，不trim。这里没有Clipboard读取、复制、文件分支或自动重试。
+
+浏览器流程在明确窗口创建并激活一个默认新标签、确认聚焦，然后复查该标签仍在原窗口，再提交查询导航。修改前复核profile/session；会话检查是快照，不能作为跨调用原子锁。返回值保留selectionState、queryUtf16Units、truncated、步骤及已知目标，不返回选中文本或URL。创建/聚焦/导航后的失败保留partial；未确认的修改不补发。
+
+没有浏览器windowId到系统HWND的映射时仍只使用明确的浏览器RPC身份，不发送地址栏快捷键。工作流的addressBarRequested为false；status为submitted时确认导航调用、目标身份和激活回执，不能证明搜索页面加载完成。searchSubmitted为true表示导航调用已返回确认，为false表示尚未提交该查询或明确未开始，为unknown表示调用结果未确认；它不否定之前已创建或聚焦标签的效果。
+
+包内browser-workflows.mjs是既有browser-workflows/workflows.mjs的运行体快照，仅调用其默认新标签路径；JSDoc 使用包内声明。这样运行时模块图完全位于包内，未复制另一个动作包、SDK或宿主。source-search-url.mjs复用既有URI实现，不维护第二套编码模型。
+
+```powershell
+node --test examples/actions/common-search/selection-recipes.test.mjs
+node tools/script-sdk-check/node_modules/typescript/lib/tsc.js -p examples/actions/common-search/jsconfig.json
+node tools/script-sdk-check/node_modules/typescript/lib/tsc.js -p examples/actions/common-search/selection-types.json
+```
+
+## 明确 profile 的最近普通窗口入口
+
+新增 Node 与同步 Script 入口只需配置稳定的 `profile`（`browser_instance_id`），无需保存短期 `sessionId`、`windowId`。`input:{}` 模板必须先填写明确 profile；缺失、空值或同一标识对应多条连接时直接拒绝，不猜测首个浏览器，也不从其他 profile 回退。`timeoutMs` 可选，默认 10000。
+
+每次执行先读取 profiles，使用 `windows.getLastFocused({windowTypes:['normal']})` 取得该 profile 最近普通窗口，再用 `windows.get` 和 profiles 复验并固定本次 session/window。这里的“最近”是扩展的浏览器窗口语义，不是原始前台应用或 HWND 映射；窗口随后失焦也不重新路由。每次修改前复查固定 session、固定普通窗口以及 session；断开、重连、窗口消失或被替换时停止。新路由把捕获的 session_id 作为 expectedSessionId 发送。OmniTrigger 应用桥将期望会话交给连接器校验并固定本次路由。独立 Node 宿主需要支持该参数的 SDK，缺少通道时会在派发前报告错误。窗口/标签仍可能在查询后变化；未知结果不自动重试。
+
+使用 `search-selection-recent-window` / `search-selection-recent-window-script`；输入为 `{profile, timeoutMs?, uriMode?}`。选区读取和 URI 规则沿用现有新标签搜索路径，先读取选区再路由；浏览器路由失败不会改走 Clipboard、键盘地址栏或其他窗口。原 `search-current-selection` / `search-current-selection-script` 仍保留显式 profile/sessionId/windowId 开发入口。

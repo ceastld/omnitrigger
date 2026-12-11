@@ -1,0 +1,6 @@
+{
+  "package_id":"examples.common-search",
+  "action_id":"search-current-selection",
+  "action_version":1,
+  "input":{}
+}

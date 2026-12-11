@@ -4,17 +4,27 @@
     "checkJs": true,
     "strict": true,
     "noEmit": true,
-    "target": "ES2020",
+    "target": "ES2022",
     "lib": [
-      "ES2020"
+      "ES2022"
     ],
     "types": [],
     "moduleDetection": "force",
-    "skipLibCheck": false
+    "skipLibCheck": false,
+    "module": "ESNext",
+    "moduleResolution": "Bundler"
   },
   "files": [
     "search.js",
     "open-or-search.js",
-    "sdk/api.d.ts"
+    "sdk/api.d.ts",
+    "selection-node.mjs",
+    "selection-script.mjs",
+    "selection-search.mjs",
+    "source-search-url.mjs",
+    "browser-workflows.mjs",
+    "recent-window-route.mjs",
+    "selection-recent-node.mjs",
+    "selection-recent-script.mjs"
   ]
 }

@@ -1,4 +1,6 @@
 //! 脚本入口到浏览器客户端的适配；同步会话复用连接，显式并发调用各持独立连接。
+mod bound;
+
 use omnitrigger_actions::{ActionError, CancellationToken, NativeHost};
 use omnitrigger_browser::client::BrowserClient;
 use serde::Deserialize;
@@ -32,6 +34,10 @@ impl NativeHost for ActionHost {
     ) -> Result<std::sync::Arc<omnitrigger_actions::owned_mouse::OwnedLeftSession>, ActionError>
     {
         self.desktop.create_owned_left_input(owner)
+    }
+
+    fn browser_session_binding_available(&self) -> bool {
+        true
     }
 
     fn browser_async_available(&self) -> bool {
@@ -106,6 +112,8 @@ struct Options {
     profile: Option<String>,
     #[serde(rename = "timeoutMs")]
     timeout_ms: Option<u64>,
+    #[serde(rename = "expectedSessionId")]
+    expected_session_id: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -177,6 +185,9 @@ impl BrowserHost {
                 || object
                     .get("timeoutMs")
                     .is_some_and(|value| value.as_u64().is_none())
+                || object
+                    .get("expectedSessionId")
+                    .is_some_and(|value| !value.is_string())
             {
                 return Err(invalid());
             }
@@ -198,7 +209,12 @@ impl BrowserHost {
         };
         let method_name = method.as_deref().unwrap_or("browser.profiles");
         let timeout = options.timeout_ms.unwrap_or(10000);
-        if !(1..=60000).contains(&timeout)
+        if (method.is_none() && options.expected_session_id.is_some())
+            || options
+                .expected_session_id
+                .as_ref()
+                .is_some_and(|value| value.is_empty() || value.encode_utf16().count() > 128)
+            || !(1..=60000).contains(&timeout)
             || options
                 .profile
                 .as_ref()
@@ -224,7 +240,10 @@ impl BrowserHost {
         }
         if method.is_some() {
             // 在派发前校验完整 RPC 帧，避免参数超限被误报成已派发的未知结果。
-            let frame = json!({"v":1,"type":"call","id":"rust:18446744073709551615","method":method_name,"args":args,"browser_instance_id":options.profile,"timeout_ms":timeout});
+            let mut frame = json!({"v":1,"type":"call","id":"rust:18446744073709551615","method":method_name,"args":args,"browser_instance_id":options.profile,"timeout_ms":timeout});
+            if let Some(expected) = &options.expected_session_id {
+                frame["session_id"] = expected.clone().into();
+            }
             omnitrigger_browser::framing::encode(&frame).map_err(|cause| {
                 fault(
                     "invalid_input",
@@ -291,7 +310,15 @@ impl BrowserHost {
         let result = runtime.block_on(async {
             let work = async {
                 if Instant::now() >= deadline { return Err(stopped("timeout")); }
-                if session.client.is_none() {
+                let bound = if let Some(expected) = options.expected_session_id.as_deref() {
+                    let stream = tokio::time::timeout(Duration::from_secs(5), bound::connect(&session.endpoint)).await
+                        .map_err(|_| fault("timeout", "浏览器连接握手超时。", method_name, "not_started"))?
+                        .map_err(|error| fault("transport_error", error.to_string(), method_name, "not_started"))?;
+                    Some((stream, expected))
+                } else {
+                    None
+                };
+                if bound.is_none() && session.client.is_none() {
                     let connect = BrowserClient::connect(&session.endpoint, session.profile.clone());
                     let client = tokio::time::timeout(Duration::from_secs(5), connect).await
                         .map_err(|_| fault("timeout", "浏览器连接握手超时。", method_name, "not_started"))?
@@ -301,10 +328,13 @@ impl BrowserHost {
                 if cancellation.is_cancelled() { return Err(stopped("cancelled")); }
                 if Instant::now() >= deadline { return Err(stopped("timeout")); }
                 dispatched.set(true);
-                let client = session.client.as_mut().expect("connected");
                 let call = async {
                     if let Some(method) = method.as_deref() {
-                        match client.call_value(method, args, timeout).await {
+                        let result = match bound {
+                            Some((stream, expected)) => bound::call(stream, method, args, timeout, session.profile.as_deref(), expected).await,
+                            None => session.client.as_mut().expect("connected").call_value(method, args, timeout).await,
+                        };
+                        match result {
                             Ok(Some(value)) => Ok(json!({"has_value":true,"value":value})),
                             Ok(None) => Ok(json!({"has_value":false})),
                             Err(error) => {
@@ -315,7 +345,7 @@ impl BrowserHost {
                             }
                         }
                     } else {
-                        client.profiles().await.map_err(|error| fault(&error.code, error.message,
+                        session.client.as_mut().expect("connected").profiles().await.map_err(|error| fault(&error.code, error.message,
                             method_name, error.effect_state.as_deref().unwrap_or("unknown")))
                     }
                 };
@@ -746,6 +776,45 @@ mod tests {
         );
         assert_eq!(fixture.calls.load(Ordering::SeqCst), 8);
         fixture.finish();
+    }
+
+    #[test]
+    fn bound_browser_call_reaches_only_matching_session() {
+        let fixture = Fixture::new();
+        let token = CancellationToken::new();
+        let deadline = || Instant::now() + Duration::from_secs(10);
+        let rejected = fixture.host.call("browser.call",json!({"method":"tabs.duplicate","args":[7],"options":{"profile":"work","expectedSessionId":"stale","timeoutMs":10000}}),&token,deadline()).unwrap_err();
+        assert_eq!(rejected.code, "not_connected");
+        assert_eq!(rejected.effect_state.as_deref(), Some("not_started"));
+        assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
+        let value = fixture.host.call("browser.call",json!({"method":"tabs.get","args":[7],"options":{"profile":"work","expectedSessionId":"s-work","timeoutMs":10000}}),&token,deadline()).unwrap();
+        assert_eq!(value, json!({"has_value":true,"value":null}));
+        assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn expected_session_input_is_rejected_before_endpoint_or_transport() {
+        let host = BrowserHost {
+            config: PathBuf::from("not-opened.json"),
+            state: Mutex::new(None),
+        };
+        let token = CancellationToken::new();
+        let deadline = || Instant::now() + Duration::from_secs(10);
+        for value in [Value::Null, json!(42), json!(""), json!("x".repeat(129))] {
+            let error = host.call("browser.call",json!({"method":"tabs.duplicate","args":[7],"options":{"expectedSessionId":value}}),&token,deadline()).unwrap_err();
+            assert_eq!(error.code, "invalid_input");
+            assert_eq!(error.effect_state.as_deref(), Some("not_started"));
+        }
+        let error = host
+            .call(
+                "browser.profiles",
+                json!({"options":{"expectedSessionId":"s-work"}}),
+                &token,
+                deadline(),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, "invalid_input");
+        assert!(host.state.lock().unwrap().is_none());
     }
 
     mod service_contract {

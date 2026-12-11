@@ -204,6 +204,8 @@ interface ScriptBrowserOptions {
     profile?: string;
     /** 单次 RPC 的等待时限，默认 10000，范围 1–60000 毫秒；另受动作总时限约束。 */
     timeoutMs?: number;
+    /** 将浏览器调用绑定到 profiles() 返回的会话。 */
+    expectedSessionId?: string;
 }
 interface ScriptBrowserFault extends ScriptDesktopFault {
     requiredPermissions?: string[];

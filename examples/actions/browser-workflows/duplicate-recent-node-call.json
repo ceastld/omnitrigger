@@ -1,0 +1,6 @@
+{
+  "package_id": "examples.browser-workflows",
+  "action_id": "duplicate-recent-window-tab",
+  "action_version": 1,
+  "input": {}
+}

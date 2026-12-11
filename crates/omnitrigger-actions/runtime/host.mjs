@@ -54,12 +54,13 @@ function checkCancelled() {
   if (controller.signal.aborted) throw controller.signal.reason;
 }
 
-function browserOptions(options) {
+function browserOptions(options, profiles = false) {
   if (!options || typeof options !== 'object' || Array.isArray(options)
-      || Object.keys(options).some(key => !['profile', 'timeoutMs'].includes(key))
+      || Object.keys(options).some(key => !(profiles ? ['profile','timeoutMs'] : ['profile','timeoutMs','expectedSessionId']).includes(key))
       || (options.profile !== undefined && (typeof options.profile !== 'string' || !options.profile || options.profile.length > 128))
+      || (options.expectedSessionId !== undefined && (typeof options.expectedSessionId !== 'string' || !options.expectedSessionId || options.expectedSessionId.length > 128))
       || (options.timeoutMs !== undefined && (!Number.isInteger(options.timeoutMs) || options.timeoutMs < 1 || options.timeoutMs > 60_000))) {
-    throw fault('invalid_input', '浏览器选项仅支持 profile 和 1–60000 毫秒的 timeoutMs。');
+    throw Object.assign(fault('invalid_input','浏览器选项或期望session无效。'),{effectState:'not_started'});
   }
   return { ...options, timeoutMs: Math.max(1, Math.min(options.timeoutMs ?? 10_000, browserDeadline - Date.now())), signal: controller.signal };
 }
@@ -85,10 +86,26 @@ function browserRequest(method, args, options = {}, profiles = false) {
   if (browserPending.size >= 8) return Promise.reject(Object.assign(fault('busy', '单次动作最多同时等待 8 个浏览器调用。'), {effectState:'not_started'}));
   const operation = (async () => {
     checkCancelled();
-    browserOptions(options);
+    browserOptions(options,profiles);
     const client = await connectedBrowser();
     checkCancelled();
-    return profiles ? client.profiles(browserOptions(options)) : client.call(method, args, browserOptions(options));
+    if (!profiles && options.expectedSessionId !== undefined && client.supportsSessionBinding !== true) {
+      // 旧 SDK 没有会话参数。应用桥仍能在连接器协议层绑定，独立宿主只能明确拒绝。
+      if (!request?.native || request.browser_native_binding !== true) {
+        throw Object.assign(fault('session_binding_unsupported','当前宿主无法绑定浏览器会话。'),{effectState:'not_started',method});
+      }
+      const {timeoutMs} = browserOptions(options);
+      try {
+        const receipt = await nativeCall('browser.call',{method,args,options:{...options,timeoutMs}});
+        if (receipt?.has_value === false) return undefined;
+        if (receipt?.has_value === true && Object.hasOwn(receipt,'value')) return receipt.value;
+        throw Object.assign(fault('invalid_response','浏览器调用回执无效。'),{effectState:'unknown'});
+      } catch (error) {
+        if (!error.method || error.method === 'browser.call') error.method = method;
+        throw error;
+      }
+    }
+    return profiles ? client.profiles(browserOptions(options,true)) : client.call(method,args,browserOptions(options));
   })();
   browserPending.add(operation);
   // 不替脚本吞掉错误；同时收尾未 await 的 Promise，避免进程外泄漏。
@@ -128,7 +145,8 @@ function nativeCall(method, params) {
   checkCancelled();
   const ui = method === 'ui.choose' || method === 'ui.notify' || historyUi;
   const unavailable = ui && request.native_error?.code === 'desktop_unavailable' ? 'ui_unavailable' : request.native_error?.code;
-  if (!request.native || !actionControl && !actionHint && !capture && !opening && !statPath && request.native_context_available === false) return Promise.reject(fail(actionControl ? 'actions_unavailable' : capture || brightness || edit ? 'native_bridge_unavailable' : history ? 'history_unavailable' : data ? 'native_bridge_unavailable' : stat ? 'fs_unavailable' : unavailable ?? (ui ? 'ui_unavailable' : 'desktop_unavailable'), request.native_error?.message ?? (ui ? '此 UI API 需要 OmniTrigger 应用界面。' : '此宿主没有提供本次调用的桌面上下文。')));
+  const boundBrowser = method === 'browser.call' && request.browser_native_binding === true;
+  if (!request.native || !actionControl && !actionHint && !capture && !opening && !statPath && !boundBrowser && request.native_context_available === false) return Promise.reject(fail(actionControl ? 'actions_unavailable' : capture || brightness || edit ? 'native_bridge_unavailable' : history ? 'history_unavailable' : data ? 'native_bridge_unavailable' : stat ? 'fs_unavailable' : unavailable ?? (ui ? 'ui_unavailable' : 'desktop_unavailable'), request.native_error?.message ?? (ui ? '此 UI API 需要 OmniTrigger 应用界面。' : '此宿主没有提供本次调用的桌面上下文。')));
   if (nativePending) return Promise.reject(fail(stat ? 'fs_busy' : method === 'ui.toggle_history' && ['ui.choose','ui.open_history','ui.toggle_history'].includes(nativePendingMethod) ? 'ui_busy' : (method === 'ui.notify' || historyUi) && nativePendingMethod === method ? 'ui_busy' : 'desktop_busy', '请 await 上一个本机调用，避免并发。'));
   if (nativeId >= 128) return Promise.reject(fail('desktop_call_limit', '单次动作最多调用 128 次桌面 API。'));
   const id = ++nativeId;

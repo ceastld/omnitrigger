@@ -3,13 +3,15 @@ function createBrowserApi(invoke, wrap = fn => fn, invokeAsync) {
   function invalid(code, message, method) {
     throw Object.assign(new Error(message), {code, effectState:'not_started', method:typeof method === 'string' && method.length <= 256 ? method : 'browser.call'});
   }
-  function optionsFor(options, method) {
+  function optionsFor(options, method, allowSession = false) {
     if (!options || typeof options !== 'object' || Array.isArray(options)
-        || Object.keys(options).some(key => !['profile','timeoutMs'].includes(key))
+        || Object.keys(options).some(key => !(allowSession ? ['profile','timeoutMs','expectedSessionId'] : ['profile','timeoutMs']).includes(key))
         || (options.profile !== undefined && (typeof options.profile !== 'string' || !options.profile || options.profile.length > 128))
+        || (options.expectedSessionId !== undefined && (typeof options.expectedSessionId !== 'string' || !options.expectedSessionId || options.expectedSessionId.length > 128))
         || (options.timeoutMs !== undefined && (!Number.isInteger(options.timeoutMs) || options.timeoutMs < 1 || options.timeoutMs > 60000))) {
-      invalid('invalid_input','浏览器选项仅支持 profile 和 1–60000 毫秒的 timeoutMs。',method);
+      invalid('invalid_input','浏览器选项或期望session无效。',method);
     }
+    if (options.expectedSessionId !== undefined) jsonArgument(options.expectedSessionId,method);
     return {...options};
   }
   function jsonArgument(value, method, seen = new Set(), depth = 0) {
@@ -50,7 +52,7 @@ function createBrowserApi(invoke, wrap = fn => fn, invokeAsync) {
       invalid('invalid_request','方法需使用 bookmarks.getTree 等 Chrome API 路径。',method);
     }
     if (!Array.isArray(args)) invalid('invalid_request','浏览器 args 必须为 JSON 数组。',method);
-    const snapshotOptions = optionsFor(options,method);
+    const snapshotOptions = optionsFor(options,method,true);
     const snapshotArgs = jsonArgument(args,method);
     return dispatch(method,snapshotArgs,snapshotOptions,false);
   }

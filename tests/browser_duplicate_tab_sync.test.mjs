@@ -37,7 +37,7 @@ test('既有runWorkflow复制路由与实际Node入口相同，不重复执行',
 });
 test('包版本/原动作身份/两个调用模板/规范作者类型入口',async()=>{
   const root=new URL('../examples/actions/browser-workflows/',import.meta.url);
-  const manifest=JSON.parse(await readFile(new URL('action.json',root),'utf8'));assert.equal(manifest.version,'1.3.4');
+  const manifest=JSON.parse(await readFile(new URL('action.json',root),'utf8'));assert.equal(manifest.version,'1.3.5');
   for(const [id,runtime,entry] of [['duplicate-tab','node','duplicate-tab.mjs'],['duplicate-tab-script','script','duplicate-tab-script.mjs']]){
     const action=manifest.actions.find(a=>a.id===id);assert.equal(action.version,1);assert.equal(action.runtime,runtime);assert.equal(action.entry,entry);
     const call=JSON.parse(await readFile(new URL(id+'-call.json',root),'utf8'));assert.equal(call.package_id,manifest.id);assert.equal(call.action_id,id);assert.equal(call.action_version,1);assert.deepEqual(call.input,{profile:'选定的 browser_instance_id',windowId:123,tabId:456,focusWindow:false});

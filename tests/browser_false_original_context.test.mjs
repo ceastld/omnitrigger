@@ -59,8 +59,8 @@ test('parity仅两方法：Window/Clipboard及其它browser Native方法仍守fa
     assert.equal(f.frames.length,0);assert.equal(f.metadata.native_context_available,false);
   }
 });
-test('parity不增加browser选项、额度或私自选择profile',()=>{
-  const f=boot();assert.throws(()=>f.run("ctx.browser.call('tabs.get',[7],{expectedSessionId:'synthetic'})"),e=>e.code==='invalid_input');
+test('profiles拒绝绑定会话，调用额度保持有效',()=>{
+  const f=boot();assert.throws(()=>f.run("ctx.browser.profiles({expectedSessionId:'synthetic'})"),e=>e.code==='invalid_input');
   assert.equal(f.frames.length,0);assert.ok(sdk.includes('if (++calls > 32)'));assert.equal(f.run('calls'),0);
 });
 

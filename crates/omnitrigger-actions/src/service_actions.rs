@@ -302,6 +302,12 @@ impl NativeHost for InvocationScopedHost {
         true
     }
 
+    fn browser_session_binding_available(&self) -> bool {
+        self.inner
+            .as_deref()
+            .is_some_and(NativeHost::browser_session_binding_available)
+    }
+
     fn browser_async_available(&self) -> bool {
         self.inner
             .as_deref()

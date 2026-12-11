@@ -23,6 +23,10 @@
     "open-bookmark.mjs",
     "restore-session.mjs",
     "restore-session-script.mjs",
-    "sdk/script-types.d.ts"
+    "sdk/script-types.d.ts",
+    "recent-window-route.mjs",
+    "duplicate-recent.mjs",
+    "duplicate-recent-node.mjs",
+    "duplicate-recent-script.mjs"
   ]
 }

@@ -121,6 +121,11 @@ pub trait NativeHost: Send + Sync {
         false
     }
 
+    /// 宿主可在浏览器协议层校验会话身份。
+    fn browser_session_binding_available(&self) -> bool {
+        false
+    }
+
     /// 明确选择浏览器并发转发；此标记不证明浏览器已连接或具备权限。
     fn browser_async_available(&self) -> bool {
         false

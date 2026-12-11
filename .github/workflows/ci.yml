@@ -462,6 +462,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/script-sdk-check/node_modules/typescript/lib/tsc.js -p examples/actions/browser-workflows/jsconfig.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/script-sdk-check/node_modules/typescript/lib/tsc.js -p examples/actions/common-search/selection-types.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/script-sdk-check/node_modules/typescript/lib/tsc.js -p examples/actions/browser-close/jsconfig.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/script-sdk-check/node_modules/typescript/lib/tsc.js -p tests/browser_close_sync_types.json
@@ -522,7 +524,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/script-sdk-check/check-project-types.mjs examples/actions/selection-history
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test examples/actions/common-search/open-or-search.test.mjs
+          node --test examples/actions/common-search/open-or-search.test.mjs examples/actions/common-search/selection-recipes.test.mjs tests/browser_expected_session.test.mjs tests/browser_recent_window_route.test.mjs tests/browser_false_original_context.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test examples/actions/path-text/recipes.test.mjs examples/actions/line-text/recipes.test.mjs examples/actions/selection-line-cleanup/recipes.test.mjs examples/actions/win32-edit-line-cleanup/recipes.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

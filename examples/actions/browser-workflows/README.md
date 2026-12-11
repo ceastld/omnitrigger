@@ -132,7 +132,7 @@ API 语义依据：[Chrome Tabs API](https://developer.chrome.com/docs/extension
 同步入口返回JSON，不返回Promise；宿主进程被外层取消或强停时，仍由既有ActionService管理终态，不能保证脚本有机会返回回执。脚本内部不查询前台、剪贴板、URL或活动标签。
 
 
-本包的 `jsconfig.json` 同时检查五个 Node、三个同步入口及共用模块。Node 上下文引用同包 `sdk/api.d.ts`，同步入口引用 `sdk/script-types.d.ts`；移动工程时保留整个 `sdk` 目录。这里沿用包内声明，不依赖仓库其它目录，也不因类型检查自动升级宿主或扩展。
+本包的 `jsconfig.json` 同时检查六个 Node、四个同步入口及共用模块。Node 上下文引用同包 `sdk/api.d.ts`，同步入口引用 `sdk/script-types.d.ts`；移动工程时保留整个 `sdk` 目录。这里沿用包内声明，不依赖仓库其它目录，也不因类型检查自动升级宿主或扩展。
 
 在本工程目录中安装固定版本的开发依赖后，可独立检查；不需要仓库的 crates、tools 或 node_modules：
 
@@ -141,15 +141,23 @@ npm ci --ignore-scripts
 npm run check
 ```
 
-TypeScript 5.9.3 仅为开发依赖。检查读取本包声明并静态核验五个 Node 入口，不导入或执行作者模块；Script 环境仍不加载 DOM 或 Node 全局。
+TypeScript 5.9.3 仅为开发依赖。检查读取本包声明并静态核验六个 Node 入口，不导入或执行作者模块；Script 环境仍不加载 DOM 或 Node 全局。
 
 检查不导入或运行作者入口，不连接浏览器。通过只表示当前声明和静态入口约束没有错误，仍需分别核对运行时能力、扩展权限及目标浏览器行为。URL 仅在私有解析函数中按宿主实际能力局部引用，不向同步编辑器声明 DOM 或全局 URL。
 
 
 ### 作者环境与 URL
 
-作者检查只加载 ES2022 和本包的 Node/Script SDK，`types:[]`、`strict:true`、`skipLibCheck:false`，覆盖清单中全部八个入口及共享模块，不向编辑器注入 DOM 的 window/document 等全局。
+作者检查只加载 ES2022 和本包的 Node/Script SDK，`types:[]`、`strict:true`、`skipLibCheck:false`，覆盖清单中全部十个入口及共享模块，不向编辑器注入 DOM 的 window/document 等全局。
 
 两个私有网址解析函数局部读取宿主实际提供的标准 URL 构造器，并声明仅使用到的 href/protocol/username/password 类型。Node 仍使用当前标准 URL 解析，构造参数、规范化及凭据/协议检查保留；没有增加解析器、运行依赖或打开方式。没有 URL 的宿主明确进入原有错误处理，不补 polyfill，也不向 Script 声明全局 URL 能力。同步的新建默认标签、恢复会话和复制路径不调用这些解析函数。
 
 包内类型入口统一指向本包 SDK；声明更新不代表运行时具备新的平台能力。严格检查与新增环境反例只分析源码，不调用浏览器或执行作者入口。
+
+## 明确 profile 的最近普通窗口入口
+
+新增 Node 与同步 Script 入口只需配置稳定的 `profile`（`browser_instance_id`），无需保存短期 `sessionId`、`windowId`。`input:{}` 模板必须先填写明确 profile；缺失、空值或同一标识对应多条连接时直接拒绝，不猜测首个浏览器，也不从其他 profile 回退。`timeoutMs` 可选，默认 10000。
+
+每次执行先读取 profiles，使用 `windows.getLastFocused({windowTypes:['normal']})` 取得该 profile 最近普通窗口，再用 `windows.get` 和 profiles 复验并固定本次 session/window。这里的“最近”是扩展的浏览器窗口语义，不是原始前台应用或 HWND 映射；窗口随后失焦也不重新路由。每次修改前复查固定 session、固定普通窗口以及 session；断开、重连、窗口消失或被替换时停止。新路由把捕获的 session_id 作为 expectedSessionId 发送。OmniTrigger 应用桥将期望会话交给连接器校验并固定本次路由。独立 Node 宿主需要支持该参数的 SDK，缺少通道时会在派发前报告错误。窗口/标签仍可能在查询后变化；未知结果不自动重试。
+
+使用 `duplicate-recent-window-tab` / `duplicate-recent-window-tab-script`；输入为 `{profile, timeoutMs?, focusWindow?}`，聚焦默认 false。解析时用固定窗口 `windows.get(...,{populate:true})` 读取并固定唯一活动标签，再交给既有复制工作流复核标签 ID。执行期间活动标签变化不改选；活动标签缺失、重复或标签列表身份无效时拒绝。复制成功后的复验失败保留 partial、已知副本目标和已确认步骤。原 `duplicate-tab` / `duplicate-tab-script` 保留显式 windowId/tabId 开发入口。

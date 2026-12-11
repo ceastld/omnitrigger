@@ -338,6 +338,10 @@ impl<H: NativeHost, B: HistoryBackend> WithClipboardHistory<H, B> {
     }
 }
 impl<H: NativeHost, B: HistoryBackend> NativeHost for WithClipboardHistory<H, B> {
+    fn browser_session_binding_available(&self) -> bool {
+        self.inner.browser_session_binding_available()
+    }
+
     fn create_owned_left_input(
         &self,
         owner: omnitrigger_actions::owned_mouse::OwnedInputOwner,

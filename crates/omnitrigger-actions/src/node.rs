@@ -197,6 +197,7 @@ impl NodeRuntime {
             "response_path": scratch.response(),
             "timeout_ms": self.timeout.as_millis(),
             "browser": self.browser_connector.as_deref().and_then(browser_configuration),
+            "browser_native_binding": host.is_some_and(|host| host.browser_session_binding_available()),
             "actions_scope": host.is_some_and(|host| host.action_scope_available()),
             "native_context_available": host.is_some_and(|host| host.native_context_available()),
             "native": native_configuration,
