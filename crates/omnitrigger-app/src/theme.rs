@@ -665,19 +665,6 @@ pub fn dot(color: u32, size: f32) -> Div {
         .bg(rgb(color))
 }
 
-/// 简单状态灯。
-pub fn beacon(color: u32, size: f32) -> Div {
-    div()
-        .flex_none()
-        .size(px(size * 2.))
-        .rounded(px(size))
-        .bg(hsla(color, 0.16))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(dot(color, size))
-}
-
 /// 着色方块图标，用于动作类型、统计和空状态。
 pub fn icon_tile(glyph: Icon, color: u32, size: f32) -> Div {
     div()

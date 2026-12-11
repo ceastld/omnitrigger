@@ -4495,194 +4495,203 @@ impl Workspace {
 
     fn render_sidebar(&self, header: f32, cx: &mut Context<Self>) -> Div {
         let listener = self.listener();
-        let enabled = self
-            .triggers
-            .bindings()
-            .iter()
-            .filter(|b| b.enabled && self.action_available(&b.action))
-            .count();
-        let (label, sub, color) = match listener {
-            Listener::Listening => (
-                "正在监听",
-                format!("{enabled} 条触发器生效中"),
-                theme::ACCENT,
+        let (label, detail, summary, color) = match listener {
+            Listener::Listening => {
+                let enabled = self
+                    .triggers
+                    .bindings()
+                    .iter()
+                    .filter(|b| b.enabled && self.action_available(&b.action))
+                    .count();
+                (
+                    "监听中",
+                    Some(format!("{enabled} 条生效")),
+                    format!("{enabled} 条触发器生效中"),
+                    theme::ACCENT,
+                )
+            }
+            Listener::Recording => (
+                "录制中",
+                Some("Esc 取消".into()),
+                "输入暂被拦截 · Esc 取消".into(),
+                theme::RECORD,
             ),
-            Listener::Recording => ("正在录制", "输入暂被拦截 · Esc 取消".into(), theme::RECORD),
-            Listener::Paused => ("已暂停", "触发器不会响应".into(), theme::TEXT_DIM),
-            Listener::Offline => ("未监听", "输入线程已结束".into(), theme::DANGER),
+            Listener::Paused => ("已暂停", None, "触发器不会响应".into(), theme::TEXT_DIM),
+            Listener::Offline => ("未监听", None, "输入线程已结束".into(), theme::DANGER),
             Listener::Suspended => (
                 "未监听",
-                "测试数据 · 未安装输入监听".into(),
+                None,
+                "测试数据未安装输入监听，需要验证真实输入时加 --listen 启动。".into(),
                 theme::TEXT_DIM,
             ),
-            Listener::Starting => ("正在连接", "正在安装输入监听".into(), theme::TEXT_DIM),
-            Listener::Rebuilding => ("正在重建", "请松开其他按键".into(), theme::TEXT_DIM),
+            Listener::Starting => ("连接中", None, "正在安装输入监听".into(), theme::TEXT_DIM),
+            Listener::Rebuilding => (
+                "重建中",
+                Some("请松开按键".into()),
+                "正在重建监听，请松开其他按键".into(),
+                theme::TEXT_DIM,
+            ),
+        };
+        let listener_button = |label, title, tone| {
+            small(button("listener-action", label, tone, true))
+                .h(px(28.))
+                .px(px(8.))
+                .tooltip(theme::text_tooltip(title))
         };
         let action = match listener {
-            Listener::Listening => small(icon_button(
-                "listener-action",
-                Icon::Pause,
-                "暂停监听",
-                Tone::Secondary,
-                true,
-            ))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_pause(cx))),
-            Listener::Paused => small(icon_button(
-                "listener-action",
-                Icon::Play,
-                "恢复监听",
-                Tone::Primary,
-                true,
-            ))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_pause(cx))),
-            Listener::Offline => small(icon_button(
-                "listener-action",
-                Icon::Refresh,
-                "重建监听",
-                Tone::DangerSolid,
-                true,
-            ))
-            .on_click(cx.listener(|this, _, _, cx| this.rebuild_backend(cx))),
-            Listener::Suspended => small(button(
-                "listener-action",
-                "加 --listen 启动可监听",
-                Tone::Secondary,
-                false,
-            )),
-            Listener::Recording | Listener::Starting | Listener::Rebuilding => small(button(
-                "listener-action",
-                match listener {
-                    Listener::Recording => "录制中",
-                    Listener::Rebuilding => "正在重建…",
-                    _ => "正在连接…",
-                },
-                Tone::Secondary,
-                false,
-            )),
-        }
-        .w_full();
+            Listener::Listening => Some(
+                listener_button("暂停", "暂停监听".into(), Tone::Ghost)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_pause(cx))),
+            ),
+            Listener::Paused => Some(
+                listener_button("恢复", "恢复监听".into(), Tone::Secondary)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_pause(cx))),
+            ),
+            Listener::Offline => Some(
+                listener_button("重建", "重建监听".into(), Tone::Danger)
+                    .on_click(cx.listener(|this, _, _, cx| this.rebuild_backend(cx))),
+            ),
+            _ => None,
+        };
         let status = div()
-            .rounded(px(8.))
-            .p(px(12.))
-            .bg(rgb(theme::ROW))
-            .border_1()
-            .border_color(rgb(theme::BORDER))
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(4.))
             .child(
                 div()
+                    .h(px(30.))
                     .flex()
                     .items_center()
-                    .gap(px(10.))
-                    .child(theme::beacon(color, 7.))
+                    .gap(px(4.))
                     .child(
                         div()
+                            .id("listener-status")
                             .flex_1()
                             .min_w_0()
+                            .pl(px(8.))
                             .flex()
-                            .flex_col()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_size(px(12.))
+                            .child(dot(color, 6.))
                             .child(
                                 div()
-                                    .text_size(px(14.))
+                                    .flex_none()
                                     .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(theme::TEXT_SOFT))
                                     .child(label),
                             )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(11.5))
-                                    .text_color(rgb(theme::TEXT_DIM))
-                                    .child(sub),
-                            ),
-                    ),
+                            .when_some(detail, |el, detail| {
+                                el.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(11.))
+                                        .text_color(rgb(theme::TEXT_DIM))
+                                        .child(detail),
+                                )
+                            })
+                            .tooltip(theme::text_tooltip(summary.into())),
+                    )
+                    .children(action),
             )
-            .child(action)
-            .when(self.test_data, |card| {
+            .when(self.test_data, |status| {
                 let label = match &self.test_profile {
                     Some(name) => format!("测试数据：{name}"),
                     None => "测试数据".into(),
                 };
-                card.child(
+                status.child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
+                        .truncate()
                         .px(px(8.))
-                        .py(px(5.))
-                        .rounded(px(6.))
-                        .bg(rgb(theme::RECORD_CAP))
-                        .border_1()
-                        .border_color(rgb(theme::RECORD_LINE))
-                        .text_size(px(11.5))
-                        .text_color(rgb(theme::RECORD_TEXT))
-                        .child(dot(theme::RECORD, 6.))
-                        .child(div().truncate().child(label)),
+                        .text_size(px(11.))
+                        .text_color(rgb(theme::RECORD))
+                        .child(label),
                 )
             });
 
-        let panel_combo = self
+        let panel_binding = self
             .triggers
             .bindings()
             .iter()
-            .find(|b| matches!(b.action, ActionSpec::ShowPanel) && b.enabled)
-            .map(|b| caps_for(&b.spec));
+            .find(|b| matches!(b.action, ActionSpec::ShowPanel) && b.enabled);
+        let panel_combo = panel_binding
+            .map(|b| omnitrigger_windows::format_trigger(&b.spec))
+            .unwrap_or_else(|| "未设置快捷键".into());
+        let shortcut_row = |id, glyph, enabled| {
+            div()
+                .id(id)
+                .h(px(30.))
+                .px(px(8.))
+                .rounded(px(6.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(12.5))
+                .text_color(rgb(theme::TEXT_SOFT))
+                .child(icon(glyph, 14., theme::TEXT_DIM))
+                .when(enabled, |el| {
+                    el.cursor_pointer()
+                        .hover(|s| s.bg(rgb(theme::ROW)).text_color(rgb(theme::TEXT)))
+                })
+        };
+        let hint = |text: &'static str| {
+            div()
+                .flex_none()
+                .text_size(px(11.))
+                .text_color(rgb(theme::TEXT_DIM))
+                .child(text)
+        };
+        let record_enabled = listener == Listener::Listening;
+        let record_label = if record_enabled {
+            "录制触发面板快捷键"
+        } else {
+            "触发面板快捷键"
+        };
+        let mut record_tooltip = format!("{record_label} · {panel_combo}");
+        if let Some(binding) = panel_binding {
+            for condition in &binding.spec.conditions {
+                record_tooltip.push_str(" · ");
+                record_tooltip.push_str(&trigger_conditions::condition_label(condition));
+            }
+        }
         let launcher = div()
             .flex()
             .flex_col()
-            .gap(px(8.))
             .child(
-                icon_button(
-                    "open-quick-search",
-                    Icon::Search,
-                    "快速搜索  Ctrl+K",
-                    Tone::Secondary,
-                    !self.recording,
-                )
-                .h(px(40.))
-                .w_full()
-                .on_click(cx.listener(|this, _, window, cx| this.open_quick_search(window, cx))),
+                shortcut_row("open-quick-search", Icon::Search, !self.recording)
+                    .child(div().flex_1().child("快速搜索"))
+                    .child(hint("Ctrl+K").font_family(theme::MONO_FONT))
+                    .when(self.recording, |el| el.opacity(0.5))
+                    .when(!self.recording, |el| {
+                        el.on_click(
+                            cx.listener(|this, _, window, cx| this.open_quick_search(window, cx)),
+                        )
+                    }),
             )
             .child(
-                icon_button(
-                    "open-panel",
-                    Icon::Bolt,
-                    "打开触发面板",
-                    Tone::Secondary,
-                    !self.recording,
-                )
-                .h(px(40.))
-                .w_full()
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(cx))),
+                shortcut_row("open-panel", Icon::Bolt, !self.recording)
+                    .child("触发面板")
+                    .when(self.recording, |el| el.opacity(0.5))
+                    .when(!self.recording, |el| {
+                        el.on_click(cx.listener(|this, _, _, cx| this.toggle_panel(cx)))
+                    }),
             )
             .child(
-                div()
-                    .id("record-panel-shortcut")
-                    .px(px(10.))
-                    .py(px(8.))
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(rgb(theme::BORDER))
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .when(listener == Listener::Listening, |el| {
-                        el.cursor_pointer()
-                            .hover(|s| s.bg(rgb(theme::ROW)))
-                            .on_click(cx.listener(|this, _, _, cx| this.record_panel_shortcut(cx)))
-                    })
+                shortcut_row("record-panel-shortcut", Icon::Record, record_enabled)
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .child(div().flex_1().child(caption("呼出组合")))
-                            .child(icon(Icon::Record, 12., theme::TEXT_DIM))
-                            .child(div().ml(px(4.)).child(caption("录制"))),
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(11.5))
+                            .text_color(rgb(theme::TEXT_MUTED))
+                            .child(panel_combo),
                     )
-                    .child(match panel_combo {
-                        Some(caps) => combo(&caps, CapSize::Small).into_any_element(),
-                        None => caption("未设置").into_any_element(),
+                    .tooltip(theme::text_tooltip(record_tooltip.into()))
+                    .when(record_enabled, |el| {
+                        el.child(hint("录制"))
+                            .on_click(cx.listener(|this, _, _, cx| this.record_panel_shortcut(cx)))
                     }),
             );
 
@@ -4692,11 +4701,11 @@ impl Workspace {
                 .id(id)
                 .relative()
                 .h(px(34.))
-                .px(px(10.))
+                .px(px(8.))
                 .rounded(px(6.))
                 .flex()
                 .items_center()
-                .gap(px(11.))
+                .gap(px(8.))
                 .text_size(px(13.))
                 .cursor_pointer()
                 .text_color(rgb(if active {
@@ -4760,7 +4769,7 @@ impl Workspace {
         };
         let group = |label: &'static str| {
             div()
-                .px(px(12.))
+                .px(px(8.))
                 .pt(px(6.))
                 .pb(px(4.))
                 .text_size(px(11.))
@@ -4769,31 +4778,19 @@ impl Workspace {
         };
 
         let title = div()
-            .h(px(header.max(36.) + 12.))
+            .h(px(header.max(32.) + 8.))
             .flex_none()
-            .mx(px(14.))
-            .px(px(4.))
+            .px(px(16.))
             .flex()
             .items_center()
-            .gap(px(11.))
+            .gap(px(8.))
             .window_control_area(WindowControlArea::Drag)
-            .child(logo(30.))
+            .child(logo(24.))
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::BOLD)
-                            .child("OmniTrigger"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.5))
-                            .text_color(rgb(theme::TEXT_FAINT))
-                            .child("组合输入触发引擎"),
-                    ),
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::BOLD)
+                    .child("OmniTrigger"),
             );
         let links = div()
             .flex()
@@ -4834,25 +4831,32 @@ impl Workspace {
                     .flex_none()
                     .flex()
                     .flex_col()
-                    .gap(px(16.))
-                    .px(px(14.))
+                    .gap(px(4.))
+                    .px(px(10.))
                     .child(status)
                     .child(launcher)
+                    .child(
+                        div()
+                            .h(px(1.))
+                            .mx(px(8.))
+                            .mt(px(4.))
+                            .bg(rgb(theme::DIVIDER)),
+                    )
                     .child(links),
             );
 
         div()
-            .w(px(192.))
+            .w(px(176.))
             .flex_none()
             .h_full()
             .overflow_hidden()
             .bg(rgb(theme::SIDEBAR))
             .border_r_1()
             .border_color(rgb(theme::DIVIDER))
-            .pb(px(14.))
+            .pb(px(8.))
             .flex()
             .flex_col()
-            .gap(px(16.))
+            .gap(px(6.))
             .child(title)
             .child(
                 self.smooth_scroll
@@ -4861,7 +4865,7 @@ impl Workspace {
             )
             .child(
                 div()
-                    .mx(px(14.))
+                    .mx(px(10.))
                     .flex_none()
                     .child(nav("nav-settings", Page::Settings, None)),
             )
