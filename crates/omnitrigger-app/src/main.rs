@@ -4683,15 +4683,23 @@ impl Workspace {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_size(px(11.5))
-                            .text_color(rgb(theme::TEXT_MUTED))
-                            .child(panel_combo),
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(11.5))
+                                    .text_color(rgb(theme::TEXT_MUTED))
+                                    .child(panel_combo),
+                            )
+                            .when(record_enabled, |el| el.child(hint("录制"))),
                     )
                     .tooltip(theme::text_tooltip(record_tooltip.into()))
                     .when(record_enabled, |el| {
-                        el.child(hint("录制"))
-                            .on_click(cx.listener(|this, _, _, cx| this.record_panel_shortcut(cx)))
+                        el.on_click(cx.listener(|this, _, _, cx| this.record_panel_shortcut(cx)))
                     }),
             );
 
@@ -4846,7 +4854,7 @@ impl Workspace {
             );
 
         div()
-            .w(px(176.))
+            .w(px(184.))
             .flex_none()
             .h_full()
             .overflow_hidden()
