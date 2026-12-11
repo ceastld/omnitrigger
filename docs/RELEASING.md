@@ -1,6 +1,6 @@
 # 开源与发布检查
 
-目前只分发 Windows x64 开发预览版。日常 CI 与 `scripts/check.ps1` 共用格式、测试、Clippy、构建和示例配置检查，Linux CI 只验证核心，不生成发行包。独立的 Windows Release 工作流在版本标签推送后构建、打包并发布预览版；手动运行只生成 Actions 产物，不公开 Release。三个 crate 仍设 `publish = false`，没有发布到 crates.io。
+目前只分发 Windows x64 开发预览版。日常 CI 与 `scripts/check.ps1` 共用格式、测试、Clippy、构建和示例配置检查，Linux CI 只验证核心，不生成发行包。独立的 Windows Release 工作流在版本标签推送后构建、打包并发布预览版；手动运行只生成 Actions 产物，不公开 Release。工作区 crate 均设 `publish = false`，没有发布到 crates.io。
 
 ## 公开源码前
 
