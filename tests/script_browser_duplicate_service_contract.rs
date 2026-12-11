@@ -76,6 +76,34 @@ const AUTHOR_FILES: &[(&str, &[u8])] = &[
             "/../../examples/actions/browser-workflows/restore-session-script.mjs"
         )),
     ),
+    (
+        "duplicate-recent.mjs",
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/actions/browser-workflows/duplicate-recent.mjs"
+        )),
+    ),
+    (
+        "duplicate-recent-node.mjs",
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/actions/browser-workflows/duplicate-recent-node.mjs"
+        )),
+    ),
+    (
+        "duplicate-recent-script.mjs",
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/actions/browser-workflows/duplicate-recent-script.mjs"
+        )),
+    ),
+    (
+        "recent-window-route.mjs",
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/actions/browser-workflows/recent-window-route.mjs"
+        )),
+    ),
 ];
 
 #[test]
