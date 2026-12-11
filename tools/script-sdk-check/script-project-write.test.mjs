@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, unlinkSync} from 'node:fs';
-import {dirname, join, resolve} from 'node:path';
+import {basename, dirname, join, resolve} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
@@ -510,7 +510,7 @@ test('state第一方声明副本按实际Node或Script语义与canonical一致�
   assert(files.length>=29,'必须覆盖现有第一方声明副本');
   for(const item of files){
     const virtual=join(dirname(item.file),'__state_contract__.ts');
-    const source=(item.kind==='node'?"import type {ActionContext} from './api';\ndeclare const ctx:ActionContext;\n":"export {};\ndeclare const ctx:ScriptContext;\n")+`
+    const source=(item.kind==='node'?`import type {ActionContext} from './${basename(item.file,'.d.ts')}';\ndeclare const ctx:ActionContext;\n`:"export {};\ndeclare const ctx:ScriptContext;\n")+`
 async function check() {
   const hint=${item.kind==='node'?'await ':''}ctx.ui.setActionHint({text:'v123'});
   const updated:true=hint.updated;

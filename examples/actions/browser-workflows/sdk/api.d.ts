@@ -126,7 +126,7 @@ export interface BrowserOptions {
   profile?: string;
   /** 默认 10000，范围 1–60000；同时受动作总运行时限约束。 */
   timeoutMs?: number;
-  /** 将浏览器调用绑定到 profiles() 返回的会话。 */
+  /** 期望profiles()返回的session_id；旧broker不支持时明确拒绝，不降级或重试。仅call支持；不保证窗口/标签生命周期。 */
   expectedSessionId?: string;
 }
 /** 与原生 send_shortcut 配置共用字段、进程规范化和校验。 */
