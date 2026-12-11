@@ -88,6 +88,8 @@ mod service;
 mod settings;
 mod shortcut;
 mod smooth_scroll;
+mod sync_client;
+mod sync_ui;
 mod system_action;
 mod system_executor;
 mod system_hud;
@@ -767,6 +769,7 @@ struct Workspace {
     preset_edit_id: Option<u64>,
     preset_catalog_key: Option<&'static str>,
     settings_section: Option<appearance_ui::SettingsSection>,
+    account_sync: Option<sync_ui::AccountSyncUi>,
     login_startup: appearance_ui::LoginStartupUi,
     excluded_applications: appearance_ui::ExcludedApplicationsUi,
     application_rules: scene_ui::ApplicationRulesUi,
@@ -1284,6 +1287,10 @@ impl Workspace {
             preset_edit_id: None,
             preset_catalog_key: None,
             settings_section: None,
+            account_sync: (mode.owns_input_engine()
+                && !test_data
+                && Self::settings_standard_config())
+            .then(|| sync_ui::AccountSyncUi::new(cx)),
             login_startup: appearance_ui::LoginStartupUi::new(cx.focus_handle()),
             excluded_applications: appearance_ui::ExcludedApplicationsUi::new(
                 excluded_applications,
@@ -1824,6 +1831,7 @@ impl Workspace {
         }
         changed |= self.poll_browser_connector(cx);
         changed |= self.poll_update(cx);
+        self.poll_account_sync(cx);
         changed |= self.poll_packages();
         changed |= self.poll_script_editor();
         changed |= self.poll_browser_actions();

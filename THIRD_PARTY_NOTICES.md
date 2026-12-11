@@ -27,6 +27,11 @@
 | embed-resource | 构建时嵌入 Windows 图标资源 | MIT |
 | omnitrigger-browser | 固定 Git 修订的浏览器 RPC 客户端 | MIT |
 | tokio | 浏览器连接的后台异步运行时 | MIT |
+| ureq / ureq-proto | 桌面账号与同步客户端的 HTTPS 请求与 HTTP 解析 | MIT OR Apache-2.0 |
+| webpki-roots | 同步客户端使用的公开根证书集合 | CDLA-Permissive-2.0 |
+| axum | 独立同步服务的 HTTP 路由与登录表单 | MIT |
+| rusqlite | 同步服务的 SQLite 账号与工作区存储 | MIT |
+| argon2 | 同步服务的账号密码验证 | MIT OR Apache-2.0 |
 | semver | 应用更新与快速搜索的语义版本比较和排序，复用锁定的 1.0.28 | MIT OR Apache-2.0 |
 | sha2 | 脚本开发包及托管宿主映像完整性检查，复用锁定的 0.10.9 | MIT OR Apache-2.0 |
 | zip | 写入配置备份并逐项读回 ZIP | MIT |
@@ -37,7 +42,9 @@
 
 原生亮度提示通过现有 `windows` 绑定调用系统自带的 USER32、GDI 与 GDI+，没有增加第三方 Rust 包或捆绑系统 DLL。文字使用本机系统字体渲染，不分发字体文件。
 
-UUIDv5 通过 `uuid` 的传递依赖 `sha1_smol` 1.0.1 计算，发行包保留该依赖的 BSD-3-Clause 许可。
+UUIDv5 通过 `uuid` 的传递依赖 `sha1_smol` 1.0.1 计算，发行包保留该依赖的 BSD-3-Clause 许可。同步使用 UUIDv4 标识触发器和账号。
+
+`webpki-roots` 的根证书集合随桌面客户端构建，其发布包附带 CDLA-Permissive-2.0 正文，桌面发行包连同依赖清单一并保留。同步服务随 `libsqlite3-sys` 构建 SQLite，SQLite 上游代码为公有领域。独立同步服务由源码构建，桌面发行包的依赖收集入口为 `omnitrigger-app`。
 
 OKLCH 换算使用 Björn Ottosson 发布的 Oklab 数值矩阵。作者将参考实现置于公有领域，并提供 MIT 许可。 [Oklab 转换参考](https://bottosson.github.io/posts/oklab/#converting-from-linear-srgb-to-oklab) · [作者的许可说明](https://bottosson.github.io/misc/License.txt)
 

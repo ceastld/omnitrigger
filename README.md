@@ -1441,6 +1441,7 @@
 - 目标也可以写成 `to UTC+8`、`to -0530` 或 `to 本地`。用 `时间戳: 1970-01-01T08:00:00+08:00 to UTC` 可得到 `1970-01-01T00:00:00Z`。
 - **界面与滚动**：主界面使用低饱和纯色和紧凑列表；列表、详情、动作库与轮盘编辑区使用 120ms 缓出滚动，反向立即转向，筛选和键盘定位即时生效。后台鼠标事件不再触发整页刷新，隐藏面板与轮盘在显示前更新内容。
 - **外观设置**：左下角“设置”可切换浅色、深色或跟随系统；主题立即生效并自动保存，下次启动继续使用。
+- **账号与同步**：设置页可连接自建同步服务，经浏览器登录后开启同步。首版支持颜色主题、全局触发器黑名单和基础键鼠触发器。见[账号与数据同步](docs/ACCOUNT_WORKSPACE.md)。
 - **测试副本**：在日常窗口的设置页点击“打开测试副本”，即可用已保存的热键、轮盘和动作包测试。副本独立保存。重装后也可在“查看已有测试档”中按名称和别名选回原档，继续上次的测试。
 - **应用更新**：通过统一 Cloudflare 版本 API 在启动后及每 5 小时检查一次，也可在设置页手动检查；发现新版后点击“更新并重启”，后台下载官方 Windows x64 包并校验 SHA-256，准备好后自动重启，保留配置；新版启动失败时尝试恢复旧版。
 - **配置与诊断**：本地自动保存、旧配置迁移备份、只读配置检查、输入诊断及监听重建。
@@ -1472,7 +1473,7 @@
 | 开始使用 | [快速开始](docs/GETTING_STARTED.md) · [当前功能与交互](docs/FEATURES.md) |
 | 触发与输入 | [触发预设、长按、快拖与手势](docs/TRIGGER_PRESETS.md) · [鼠标区域与系统调节](docs/POINTER_REGIONS.md) · [输入语义与边界](docs/INPUT_SEMANTICS.md) |
 | 面板、轮盘与动作 | [浮动触发面板](docs/TRIGGER_PANEL.md) · [自定义轮盘](docs/RADIAL_WHEELS.md) · [发送按键](docs/KEYBOARD_ACTIONS.md) · [本地步骤](docs/LOCAL_ACTIONS.md) · [程序与脚本](docs/COMMAND_ACTIONS.md) · [动作包与 JS 入口](docs/ACTION_PACKAGES.md) · [插件动作](docs/PLUGIN_SYSTEM.md) |
-| 配置与排查 | [配置文件与隐私](docs/CONFIGURATION.md) · [并用其他工具与诊断](docs/TROUBLESHOOTING.md) |
+| 配置与排查 | [配置文件与隐私](docs/CONFIGURATION.md) · [账号与数据同步](docs/ACCOUNT_WORKSPACE.md) · [并用其他工具与诊断](docs/TROUBLESHOOTING.md) |
 | 开发与发布 | [从源码构建](docs/BUILDING.md) · [工程架构](docs/ARCHITECTURE.md) · [动作执行架构](docs/EXECUTION_ARCHITECTURE.md) · [开源与发布检查](docs/RELEASING.md) |
 
 同一批文档也发布在[文档站](https://ceastld.github.io/omnitrigger/docs/)，支持中文搜索；主页提供可在浏览器中试用的前缀与右键手势模拟。
@@ -1481,7 +1482,7 @@
 
 - **前缀与补发**：已注册的前缀按下时暂存输入，组合命中后消费整次按压；遇到不匹配输入或单独松开时回放。鼠标键前缀在指针移出按下点 8 像素后立即交还，拖动不受影响；左键作为前缀时不暂存，按下与释放照常交给应用，只消费完成组合的那次输入（例如“左键 + 右键”中的右键）。延迟与补发会改变时序，不能承诺完全无损。
 - **系统限制**：普通权限运行，无需安装驱动；向权限更高的应用补发输入可能失败，此时暂停监听并显示错误。Windows 安全桌面和系统保留组合仍受系统限制；其他软件在上游拦截输入时，OmniTrigger 可能收不到。
-- **隐私**：当前应用不提供遥测、云同步或输入上传。配置保存在 `%LOCALAPPDATA%\OmniTrigger\bindings.json`，触发记录和输入诊断仅保留在进程内；版本检查访问 `update.alinko.cc`，失败时回退 GitHub。更新包与插件按用户操作下载，不上传配置或输入记录。
+- **隐私**：配置默认保存在 `%LOCALAPPDATA%\OmniTrigger\bindings.json`。开启账号同步时，仅将支持的设置和触发器发送到用户指定的服务。触发记录和输入诊断仅保留在进程内。版本检查访问 `update.alinko.cc`，失败时回退 GitHub。项目未内置遥测。
 
 完整说明见[输入语义与边界](docs/INPUT_SEMANTICS.md)、[配置文件与隐私](docs/CONFIGURATION.md)和[并用其他工具与诊断](docs/TROUBLESHOOTING.md)。
 

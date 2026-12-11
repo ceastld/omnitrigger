@@ -8,6 +8,7 @@ use omnitrigger_core::ExcludedApplications;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SettingsSection {
+    AccountSync,
     LoginStartup,
     ExcludedApplications,
     ApplicationRules,
@@ -18,7 +19,8 @@ pub(super) enum SettingsSection {
 }
 
 impl SettingsSection {
-    pub(super) const ALL: [Self; 7] = [
+    pub(super) const ALL: [Self; 8] = [
+        Self::AccountSync,
         Self::LoginStartup,
         Self::ExcludedApplications,
         Self::ApplicationRules,
@@ -30,6 +32,7 @@ impl SettingsSection {
 
     pub(super) fn available(self, standard_config: bool, test_data: bool) -> bool {
         match self {
+            Self::AccountSync => standard_config && !test_data,
             Self::Theme | Self::Backup | Self::ExcludedApplications | Self::ApplicationRules => {
                 true
             }
@@ -40,6 +43,7 @@ impl SettingsSection {
 
     pub(super) fn title(self) -> &'static str {
         match self {
+            Self::AccountSync => "账号与同步",
             Self::LoginStartup => "开机自启",
             Self::ExcludedApplications => "全局触发器黑名单",
             Self::ApplicationRules => "应用场景",
@@ -88,6 +92,10 @@ impl ExcludedApplicationsUi {
 
     pub(super) fn saved(&self) -> &ExcludedApplications {
         &self.saved
+    }
+
+    pub(super) fn has_edits(&self, cx: &gpui::App) -> bool {
+        self.input.read(cx).text_ref() != self.saved.names().join("; ")
     }
 
     pub(super) fn load(&mut self, saved: ExcludedApplications, cx: &mut Context<Workspace>) {
@@ -659,6 +667,9 @@ impl Workspace {
             .flex_col()
             .gap(px(24.))
             .child(header)
+            .when(show_section(SettingsSection::AccountSync), |el| {
+                el.children(self.render_account_sync(cx))
+            })
             .when(show_section(SettingsSection::LoginStartup), |el| {
                 el.child(self.render_login_startup(window, cx))
             })

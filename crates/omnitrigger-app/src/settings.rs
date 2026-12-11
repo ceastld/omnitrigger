@@ -1302,6 +1302,29 @@ fn save_changes(
     previous: &[Binding],
     bindings: &[Binding],
 ) -> Result<(), TriggerError> {
+    save_projected_configuration(destination, previous, bindings, None)
+}
+
+pub(super) fn save_synced_configuration(
+    destination: &Path,
+    previous: &TriggerConfiguration,
+    bindings: &[Binding],
+    excluded: &ExcludedApplications,
+) -> Result<(), TriggerError> {
+    save_projected_configuration(
+        destination,
+        &previous.bindings,
+        bindings,
+        Some((&previous.excluded_applications, excluded)),
+    )
+}
+
+fn save_projected_configuration(
+    destination: &Path,
+    previous: &[Binding],
+    bindings: &[Binding],
+    exclusions: Option<(&ExcludedApplications, &ExcludedApplications)>,
+) -> Result<(), TriggerError> {
     validate(bindings)?;
     for binding in bindings {
         check_scope_names(binding)?;
@@ -1335,6 +1358,15 @@ fn save_changes(
             "热键配置已在其他窗口或文件中修改。".into(),
         ));
     }
+    let excluded_applications = match exclusions {
+        Some((previous, next)) if *previous == excluded_applications => next.clone(),
+        Some(_) => {
+            return Err(TriggerError::ReloadRequired(
+                "同步期间全局黑名单已修改，请重新同步。".into(),
+            ));
+        }
+        None => excluded_applications,
+    };
     // 删除轮盘也必须持有热键锁。只检查本次新增的引用，允许修复或保留旧配置中的失效引用。
     let previous_refs: BTreeSet<_> = wheel_references(&stored).collect();
     let added: Vec<_> = wheel_references(bindings)

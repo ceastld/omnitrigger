@@ -101,7 +101,7 @@ try {
     $overridePath = Join-Path $overrideRoot 'manifest.json'
     $null = Assert-LocalFile -Path $overridePath
     $overrides = Get-Content -LiteralPath $overridePath -Raw | ConvertFrom-Json
-    $allowed = @('0BSD', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'BSL-1.0', 'CC0-1.0',
+    $allowed = @('0BSD', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'BSL-1.0', 'CC0-1.0', 'CDLA-Permissive-2.0',
         'ISC', 'MIT', 'MIT-0', 'Unicode-3.0', 'Unlicense', 'Zlib', 'LLVM-exception')
     $entries = @()
     $null = New-Item -ItemType Directory -Path $outputRoot

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/omnitrigger-core", "crates/omnitrigger-windows", "crates/omnitrigger-actions", "crates/omnitrigger-app"]
+members = ["crates/omnitrigger-core", "crates/omnitrigger-windows", "crates/omnitrigger-actions", "crates/omnitrigger-app", "crates/omnitrigger-sync", "crates/omnitrigger-sync-server"]
 resolver = "2"
 
 [workspace.package]

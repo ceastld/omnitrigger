@@ -2,6 +2,7 @@ use crate::appearance_ui::SettingsSection;
 
 fn keywords(section: SettingsSection) -> &'static str {
     match section {
+        SettingsSection::AccountSync => "账号 同步 登录 注册 云端 account sync login",
         SettingsSection::LoginStartup => {
             "开机启动 登录启动 自启动 系统托盘 autostart startup login"
         }

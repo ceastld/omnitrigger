@@ -62,6 +62,19 @@ pub fn load(bindings_path: &Path) -> Result<Mode, String> {
 }
 
 pub fn save(bindings_path: &Path, mode: Mode) -> Result<(), String> {
+    let _guard = crate::settings::lock_config(&path_for(bindings_path), "主题")?;
+    write(bindings_path, mode)
+}
+
+pub(super) fn save_synced(bindings_path: &Path, previous: Mode, mode: Mode) -> Result<(), String> {
+    let _guard = crate::settings::lock_config(&path_for(bindings_path), "主题")?;
+    if load(bindings_path)? != previous {
+        return Err("同步期间本机主题已修改，请重新同步。".into());
+    }
+    write(bindings_path, mode)
+}
+
+fn write(bindings_path: &Path, mode: Mode) -> Result<(), String> {
     let path = path_for(bindings_path);
     let bytes = serde_json::to_vec_pretty(&Preference { mode })
         .map_err(|error| format!("生成主题设置失败：{error}"))?;

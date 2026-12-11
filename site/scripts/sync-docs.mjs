@@ -68,7 +68,7 @@ export const groups = [
       ['docs/DESKTOP_SCRIPT_SMOKE.md', 'desktop-script-smoke', '桌面脚本效果验收'],
       ['docs/ARCHITECTURE.md', 'architecture', '工程架构'],
       ['docs/PROFILES.md', 'profiles', '配置档与数据目录设计'],
-      ['docs/ACCOUNT_WORKSPACE.md', 'account-workspace', '账号工作区与同步设计'],
+      ['docs/ACCOUNT_WORKSPACE.md', 'account-workspace', '账号与数据同步'],
       ['docs/BROWSER_EXTENSION.md', 'browser-extension', 'Chrome API 桥接扩展设计'],
       ['docs/EXECUTION_ARCHITECTURE.md', 'execution-architecture', '动作执行架构'],
       ['CONTRIBUTING.md', 'contributing', '贡献指南'],
