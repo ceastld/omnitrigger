@@ -312,24 +312,18 @@ fn paint_scrollbar(
         region.borrow_mut().scrollbar_grab = None;
         return;
     };
-    for (bounds, color) in [
-        (bar.track, theme::BORDER),
-        (
-            bar.thumb,
-            if dragging {
-                theme::TEXT_MUTED
-            } else {
-                theme::TEXT_DIM
-            },
-        ),
-    ] {
-        let rail = Bounds::new(
-            point(bounds.origin.x + px(4.), bounds.origin.y),
-            size(px(5.), bounds.size.height),
+    let hovered = window.is_window_hovered() && hitbox.is_hovered(window);
+    if hovered || dragging {
+        let thumb = Bounds::new(
+            point(bar.thumb.origin.x + px(5.), bar.thumb.origin.y),
+            size(px(3.), bar.thumb.size.height),
         );
-        window.paint_quad(fill(rail, theme::rgb(color)).corner_radii(px(2.5)));
+        let opacity = if dragging { 0.85 } else { 0.55 };
+        window
+            .paint_quad(fill(thumb, theme::hsla(theme::TEXT_FAINT, opacity)).corner_radii(px(1.5)));
     }
 
+    let move_hitbox = hitbox.clone();
     let down_region = region.clone();
     let down_handle = handle.clone();
     let hitbox = hitbox.clone();
@@ -358,12 +352,15 @@ fn paint_scrollbar(
     });
 
     let move_region = region.clone();
-    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
         if phase != DispatchPhase::Capture {
             return;
         }
         let mut state = move_region.borrow_mut();
         let Some(grab) = state.scrollbar_grab else {
+            if hovered != (window.is_window_hovered() && move_hitbox.is_hovered(window)) {
+                cx.notify(owner);
+            }
             return;
         };
         if event.pressed_button != Some(MouseButton::Left) {
