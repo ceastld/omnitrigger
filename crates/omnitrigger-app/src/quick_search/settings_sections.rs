@@ -8,6 +8,9 @@ fn keywords(section: SettingsSection) -> &'static str {
         SettingsSection::ExcludedApplications => {
             "全局排除 黑名单 应用排除 停用触发器 blocked apps exclusions blacklist"
         }
+        SettingsSection::ApplicationRules => {
+            "规则 场景 应用集合 进程 白名单 scene application rules"
+        }
         SettingsSection::Theme => "外观 浅色 深色 跟随系统 theme appearance light dark",
         SettingsSection::Backup => "导入 导出 恢复 还原 zip backup restore export import",
         SettingsSection::Profiles => "配置档 测试副本 测试档 本机测试 test profile",

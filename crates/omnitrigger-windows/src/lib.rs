@@ -151,7 +151,7 @@ pub use data_root::{
 #[cfg(windows)]
 mod process_paths;
 #[cfg(windows)]
-pub use process_paths::{documents_dir, running_process_paths};
+pub use process_paths::{documents_dir, running_process_names, running_process_paths};
 
 #[cfg(windows)]
 mod window_pointing_handoff;

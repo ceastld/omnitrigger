@@ -3,7 +3,10 @@
 //! 本模块不依赖 GPUI。界面只读取快照并调用命令，命令返回结构化错误；
 //! 失败时内存与磁盘都保持原样，不静默改写用户录制的组合或绑定。
 
-use crate::settings::{self, ActionSpec, Binding, Conflict};
+use crate::{
+    scenes::ContextSource,
+    settings::{self, ActionSpec, Binding, Conflict},
+};
 use omnitrigger_core::TriggerSpec;
 use std::collections::HashMap;
 
@@ -146,6 +149,7 @@ impl<S: BindingStore> TriggerService<S> {
         spec: TriggerSpec,
         message: String,
         action: ActionSpec,
+        context: ContextSource,
     ) -> Result<(), TriggerError> {
         self.check_candidate(&spec, Some(id))
             .map_err(TriggerError::Conflict)?;
@@ -157,6 +161,7 @@ impl<S: BindingStore> TriggerService<S> {
         binding.spec = TriggerSpec { id, ..spec };
         binding.message = message;
         binding.action = action;
+        binding.context = context;
         self.commit(next)
     }
 
@@ -317,14 +322,26 @@ mod tests {
         let mut triggers = service(vec![binding(1, 0x41), binding(2, 0x42)]);
         let same = binding(1, 0x41);
         triggers
-            .update(1, same.spec, "新提示".into(), ActionSpec::ShowPanel)
+            .update(
+                1,
+                same.spec,
+                "新提示".into(),
+                ActionSpec::ShowPanel,
+                same.context,
+            )
             .unwrap();
         assert_eq!(triggers.get(1).unwrap().message, "新提示");
         assert_eq!(triggers.get(1).unwrap().action, ActionSpec::ShowPanel);
 
         let taken = binding(1, 0x42).spec;
         assert!(matches!(
-            triggers.update(1, taken, "x".into(), ActionSpec::Notification),
+            triggers.update(
+                1,
+                taken,
+                "x".into(),
+                ActionSpec::Notification,
+                ContextSource::default()
+            ),
             Err(TriggerError::Conflict(Conflict { other: Some(2), .. }))
         ));
         assert_eq!(
@@ -332,7 +349,8 @@ mod tests {
                 9,
                 binding(9, 0x43).spec,
                 "x".into(),
-                ActionSpec::Notification
+                ActionSpec::Notification,
+                ContextSource::default(),
             ),
             Err(TriggerError::NotFound(9))
         );

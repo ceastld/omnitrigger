@@ -18,6 +18,7 @@ struct BindingDraft {
     message: String,
     trigger: Result<TriggerSpec, String>,
     action: Result<ActionSpec, String>,
+    scene: Option<String>,
 }
 
 impl BindingDraft {
@@ -25,6 +26,7 @@ impl BindingDraft {
         self.message != binding.message
             || self.trigger.as_ref() != Ok(&binding.spec)
             || self.action.as_ref() != Ok(&binding.action)
+            || self.scene.as_deref() != binding.context.authored(&binding.spec).0
     }
 }
 
@@ -32,8 +34,16 @@ impl Workspace {
     fn read_binding_draft(&self, base: &TriggerSpec, cx: &App) -> BindingDraft {
         BindingDraft {
             message: self.message.read(cx).text(),
-            trigger: self.draft_spec(base, cx),
+            trigger: self.scoped_draft_spec(base, cx),
             action: self.draft_action_spec(cx),
+            scene: self
+                .draft_scene(
+                    self.edited_spec
+                        .as_ref()
+                        .filter(|spec| spec.id == base.id)
+                        .unwrap_or(base),
+                )
+                .map(str::to_owned),
         }
     }
 
@@ -219,33 +229,25 @@ impl Workspace {
             .as_ref()
             .filter(|draft| draft.id == spec.id)
             .unwrap_or(spec);
-        // 草稿沿用已保存绑定的场景与集合引用；范围被改写时标签自动回到实际名称。
-        let context = self
-            .binding(spec.id)
-            .map(|binding| binding.context.clone())
-            .unwrap_or_default();
-        let scene = context.authored(spec).0.map(str::to_string);
-        let sources = context.scopes;
+        let scoped = self.scope_draft(spec.clone());
+        let scope_preview = scoped.as_ref().map_or(spec, |(spec, _)| spec);
+        let sources = scoped.as_ref().ok().map(|(_, context)| &context.scopes);
         let fields = div()
             .flex()
             .flex_col()
             .gap(px(10.))
             .child(section_title("触发方式"))
-            .when_some(scene, |element, name| {
+            .child(self.render_scene_selector(spec, cx))
+            .when(!scope_preview.pointer_scope.is_global(), |element| {
                 element.child(caption(format!(
-                    "场景：{name}，生效范围如下（配置文件中设置）"
+                    "指针窗口 {}",
+                    settings::process_scope_detail(&scope_preview.pointer_scope, sources.and_then(|source| source.pointer.as_ref()))
                 )))
             })
-            .when(!spec.pointer_scope.is_global(), |element| {
+            .when(!scope_preview.process_scope.is_global(), |element| {
                 element.child(caption(format!(
-                    "指针窗口范围：{}（配置文件中设置）",
-                    settings::process_scope_detail(&spec.pointer_scope, sources.pointer.as_ref())
-                )))
-            })
-            .when(!spec.process_scope.is_global(), |element| {
-                element.child(caption(format!(
-                    "应用范围：{}（配置文件中设置）",
-                    settings::process_scope_detail(&spec.process_scope, sources.process.as_ref())
+                    "前台应用 {}",
+                    settings::process_scope_detail(&scope_preview.process_scope, sources.and_then(|source| source.process.as_ref()))
                 )))
             })
             .when(spec.keyboard.matching.is_mouse_exact(), |element| {
@@ -294,7 +296,7 @@ impl Workspace {
                         "前缀捕获范围：{}。",
                         settings::process_scope_detail(
                             &policy.capture_scope,
-                            sources.capture.as_ref()
+                            sources.and_then(|source| source.capture.as_ref())
                         )
                     )))
             })
@@ -313,7 +315,7 @@ impl Workspace {
             .when(!spec.keyboard.tap_scope.is_global(), |element| {
                 element.child(caption(format!(
                     "单按恢复范围：{}。",
-                    settings::process_scope_detail(&spec.keyboard.tap_scope, sources.tap.as_ref())
+                    settings::process_scope_detail(&spec.keyboard.tap_scope, sources.and_then(|source| source.tap.as_ref()))
                 )))
             })
             .when(spec.keyboard.repeat, |element| {
@@ -511,12 +513,80 @@ impl Workspace {
         (body, Some(footer))
     }
 
+    fn render_scene_selector(&self, spec: &TriggerSpec, cx: &mut Context<Self>) -> Div {
+        let selected = self.draft_scene(spec);
+        let id = spec.id;
+        let mut result = div().flex().flex_col().gap(px(6.)).child(
+            div()
+                .flex()
+                .gap(px(6.))
+                .items_center()
+                .child(caption("应用场景"))
+                .child(
+                    button(
+                        "choose-trigger-scene",
+                        selected.unwrap_or("选择场景").to_owned(),
+                        Tone::Secondary,
+                        true,
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.scene_picker_open = !this.scene_picker_open;
+                        cx.notify();
+                    })),
+                ),
+        );
+        if self.scene_picker_open {
+            let names = self.wheel_scenes.iter().map(|(name, _)| name);
+            let choices = std::iter::once(None)
+                .chain(names.map(Some))
+                .enumerate()
+                .map(|(index, name)| {
+                    let target = name.map(str::to_owned);
+                    button(
+                        ("trigger-scene-option", index as u64),
+                        name.unwrap_or("不使用场景").to_owned(),
+                        if selected == name {
+                            Tone::Secondary
+                        } else {
+                            Tone::Ghost
+                        },
+                        true,
+                    )
+                    .justify_start()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.scene_edit = Some((id, target.clone()));
+                        this.scene_picker_open = false;
+                        cx.notify();
+                    }))
+                })
+                .collect::<Vec<_>>();
+            result = result
+                .child(
+                    div()
+                        .id("trigger-scene-list")
+                        .max_h(px(196.))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .children(choices),
+                )
+                .child(
+                    button("manage-trigger-scenes", "管理场景", Tone::Ghost, true)
+                        .on_click(cx.listener(|this, _, _, cx| this.open_application_rules(cx))),
+                );
+        }
+        result
+    }
+
     fn render_captured(
         &self,
         spec: &TriggerSpec,
         cx: &mut Context<Self>,
     ) -> (Vec<AnyElement>, Option<AnyElement>) {
-        let draft = self.draft_spec(spec, cx);
+        let draft = self.scoped_draft_spec(spec, cx);
         let (awaiting, conflict) = self.draft_feedback(&draft, None);
         let display_spec = draft.as_ref().unwrap_or(spec);
         let ok = conflict.is_none();
@@ -749,7 +819,7 @@ impl Workspace {
         let footer = Self::draft_footer()
             .child(Self::save_button(
                 "save",
-                "保存动作",
+                "保存触发器",
                 changed && conflict.is_none() && draft_available && !awaiting,
                 cx,
             ))
@@ -873,6 +943,7 @@ mod tests {
             message: binding.message.clone(),
             trigger: Ok(binding.spec.clone()),
             action: Ok(binding.action.clone()),
+            scene: None,
         };
         assert!(!draft.differs_from(binding));
 

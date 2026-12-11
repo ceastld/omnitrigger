@@ -10,6 +10,7 @@ use omnitrigger_core::ExcludedApplications;
 pub(super) enum SettingsSection {
     LoginStartup,
     ExcludedApplications,
+    ApplicationRules,
     Theme,
     Backup,
     Profiles,
@@ -17,9 +18,10 @@ pub(super) enum SettingsSection {
 }
 
 impl SettingsSection {
-    pub(super) const ALL: [Self; 6] = [
+    pub(super) const ALL: [Self; 7] = [
         Self::LoginStartup,
         Self::ExcludedApplications,
+        Self::ApplicationRules,
         Self::Theme,
         Self::Backup,
         Self::Profiles,
@@ -28,7 +30,9 @@ impl SettingsSection {
 
     pub(super) fn available(self, standard_config: bool, test_data: bool) -> bool {
         match self {
-            Self::Theme | Self::Backup | Self::ExcludedApplications => true,
+            Self::Theme | Self::Backup | Self::ExcludedApplications | Self::ApplicationRules => {
+                true
+            }
             Self::Profiles => standard_config || !test_data,
             Self::LoginStartup | Self::Updates => !test_data,
         }
@@ -38,6 +42,7 @@ impl SettingsSection {
         match self {
             Self::LoginStartup => "开机自启",
             Self::ExcludedApplications => "全局触发器黑名单",
+            Self::ApplicationRules => "应用场景",
             Self::Theme => "颜色主题",
             Self::Backup => "配置备份",
             Self::Profiles => "测试配置",
@@ -427,15 +432,7 @@ impl Workspace {
 
     fn save_excluded_applications(&mut self, cx: &mut Context<Self>) {
         let state = &mut self.excluded_applications;
-        let names = state
-            .input
-            .read(cx)
-            .text_ref()
-            .split(';')
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned)
-            .collect();
+        let names = crate::process_picker::list_text(&state.input, cx);
         let result = ExcludedApplications::new(names)
             .map_err(|error| error.to_string())
             .and_then(|excluded| {
@@ -477,28 +474,23 @@ impl Workspace {
             .child(caption(
                 "这些程序位于前台时，暂停当前配置档的键盘和鼠标触发器。填写进程文件名，用英文分号分隔。留空则清除名单。",
             ))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(div().flex_1().min_w_0().child(state.input.clone()))
-                    .child(
-                        theme::button(
-                            "save-excluded-applications",
-                            "保存黑名单",
-                            theme::Tone::Secondary,
-                            true,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.save_excluded_applications(cx))),
-                    )
-                    .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                        if !event.is_held && event.keystroke.key == "enter" {
-                            cx.stop_propagation();
-                            this.save_excluded_applications(cx);
-                        }
-                    })),
-            )
+            .child(div().id("global-exclusion-input").child(
+                self.process_list("select-global-exclusion", &state.input, Vec::new(), cx)
+            ).on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if !event.is_held && event.keystroke.key == "enter" {
+                    cx.stop_propagation();
+                    this.save_excluded_applications(cx);
+                }
+            })))
+            .child(div().flex().justify_end().child(
+                theme::button(
+                    "save-excluded-applications",
+                    "保存黑名单",
+                    theme::Tone::Secondary,
+                    true,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.save_excluded_applications(cx))),
+            ))
             .when_some(state.result.as_ref(), |el, result| match result {
                 Ok(()) if state.input.read(cx).text_ref() == state.saved.names().join("; ") => {
                     el.child(caption("已保存"))
@@ -638,6 +630,15 @@ impl Workspace {
             })
             .when(show_section(SettingsSection::ExcludedApplications), |el| {
                 el.child(self.render_excluded_applications(cx))
+            })
+            .when(show_section(SettingsSection::ApplicationRules), |el| {
+                el.child(
+                    if self.settings_section == Some(SettingsSection::ApplicationRules) {
+                        self.render_application_rules(cx)
+                    } else {
+                        self.render_application_rules_entry(cx)
+                    },
+                )
             })
             .children(test_profiles)
             .when(show_section(SettingsSection::Backup), |el| {

@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 /// 配置中的场景原文。新增上下文维度时在此增加同名字段。
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SceneDto {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -179,6 +179,23 @@ pub struct ContextSource {
 }
 
 impl ContextSource {
+    /// 更换场景时保留绑定自身的条件，以及这些条件引用的应用集合。
+    pub fn with_scene(
+        &self,
+        spec: &mut TriggerSpec,
+        name: Option<String>,
+        compiled: &CompiledScenes,
+    ) -> Result<Self, SceneError> {
+        let (_, own) = self.authored(spec);
+        let (effective, scene) = apply(name, own, compiled, spec.id)?;
+        spec.process_scope = effective.foreground;
+        spec.pointer_scope = effective.pointer;
+        Ok(Self {
+            scene,
+            scopes: self.scopes.clone(),
+        })
+    }
+
     /// 保存或显示时的写法：仍沿用场景时返回场景名与绑定自身条件，否则返回实际上下文。
     pub fn authored(&self, spec: &TriggerSpec) -> (Option<&str>, Scene) {
         match self
@@ -225,6 +242,55 @@ pub fn apply(
 mod tests {
     use super::*;
     use omnitrigger_core::{ProcessIdentity, SceneDimension, ScopeIntersectionError};
+
+    #[test]
+    fn changing_or_removing_a_scene_keeps_binding_scope_and_its_set_reference() {
+        let config = serde_json::json!({
+            "version": 24,
+            "app_sets": {"ignored": ["blocked"]},
+            "scenes": {
+                "former": {"process_scope":{"deny":["before"]}},
+                "next": {"process_scope":{"deny":["after"]}}
+            },
+            "bindings": [{
+                "id": 1,
+                "held": [],
+                "activation":{"kind":"press","value":{"kind":"key","value":76}},
+                "enabled": true,
+                "message": "场景测试",
+                "scene": "former",
+                "process_scope":{"deny":["@ignored"]},
+                "action":{"kind":"notification"}
+            }]
+        })
+        .to_string();
+        let mut binding = crate::settings::decode_for_tests(&config).remove(0);
+        let sets = BTreeMap::from([("ignored".to_owned(), vec!["blocked".to_owned()])]);
+        let catalog = serde_json::from_value(serde_json::json!({
+            "former": {"process_scope":{"deny":["before"]}},
+            "next": {"process_scope":{"deny":["after"]}}
+        }))
+        .unwrap();
+        let compiled = compile(&catalog, &sets).unwrap();
+
+        let updated = binding
+            .context
+            .with_scene(&mut binding.spec, Some("next".into()), &compiled)
+            .unwrap();
+        assert_eq!(binding.spec.process_scope.deny, ["after", "blocked"]);
+        let (name, authored) = updated.authored(&binding.spec);
+        assert_eq!(name, Some("next"));
+        assert_eq!(
+            ProcessScopeDto::encode(&authored.foreground, updated.scopes.process.as_ref()).deny,
+            ["@ignored"]
+        );
+
+        let cleared = updated
+            .with_scene(&mut binding.spec, None, &compiled)
+            .unwrap();
+        assert_eq!(binding.spec.process_scope.deny, ["blocked"]);
+        assert!(cleared.scene.is_none());
+    }
 
     fn exe(allow: &[&str], deny: &[&str]) -> ProcessScope {
         ProcessScope {

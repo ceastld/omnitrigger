@@ -65,12 +65,14 @@ mod presets;
 #[path = "../../omnitrigger-windows/tests/support/private_clipboard.rs"]
 mod private_window_station;
 mod process_capture_host;
+mod process_picker;
 mod profiles;
 mod quick_search;
 mod radial_wheel;
 mod raishot_result_host;
 #[cfg(windows)]
 mod read_once_helper;
+mod scene_ui;
 mod scenes;
 mod script_browser;
 mod script_fs;
@@ -733,6 +735,16 @@ struct StartupOptions {
     test_data: bool,
 }
 
+const BINDING_RELOAD_DRAFT_CONFLICT: &str =
+    "磁盘上的配置与未保存的热键编辑冲突。请先返回触发器页处理草稿。";
+
+struct BindingReload {
+    retired: HashSet<u64>,
+    selected: Option<u64>,
+    refresh_editor: bool,
+    preserve_draft: bool,
+}
+
 struct Workspace {
     workspace_instance: Option<omnitrigger_windows::WorkspaceInstance>,
     tray_window: Option<isize>,
@@ -757,6 +769,10 @@ struct Workspace {
     settings_section: Option<appearance_ui::SettingsSection>,
     login_startup: appearance_ui::LoginStartupUi,
     excluded_applications: appearance_ui::ExcludedApplicationsUi,
+    application_rules: scene_ui::ApplicationRulesUi,
+    process_picker: process_picker::ProcessPicker,
+    scene_edit: Option<(u64, Option<String>)>,
+    scene_picker_open: bool,
     conflict: Option<Conflict>,
     selected: Option<u64>,
     confirm_delete: Option<u64>,
@@ -1273,6 +1289,10 @@ impl Workspace {
                 excluded_applications,
                 cx,
             ),
+            application_rules: scene_ui::ApplicationRulesUi::default(),
+            process_picker: process_picker::ProcessPicker::new(cx),
+            scene_edit: None,
+            scene_picker_open: false,
             conflict: None,
             selected,
             confirm_delete: None,
@@ -1493,6 +1513,7 @@ impl Workspace {
         self.preset_edit_id = None;
         self.preset_catalog_key = None;
         self.settings_section = None;
+        self.process_picker.close();
         if page == Page::Settings {
             self.request_login_startup(None, cx);
         }
@@ -2058,6 +2079,7 @@ impl Workspace {
                             spec.wheel = base.wheel;
                         }
                     }
+                    let retained_scene = self.scene_edit.clone();
                     let reusable = editing.or_else(|| {
                         if self.recording_preserve_action {
                             self.pending.as_ref().map(|s| s.id)
@@ -2078,6 +2100,10 @@ impl Workspace {
                         self.clear_pending();
                         self.pending = Some(spec);
                         self.edited_spec = None;
+                        if self.recording_preserve_action {
+                            self.scene_edit =
+                                retained_scene.filter(|(scene_id, _)| *scene_id == id);
+                        }
                     }
                     self.status = if self.conflict.is_some() {
                         "录制的组合无法添加，请重新录制。"
@@ -2497,6 +2523,38 @@ impl Workspace {
         })
     }
 
+    fn draft_scene(&self, spec: &TriggerSpec) -> Option<&str> {
+        if let Some((_, scene)) = self.scene_edit.as_ref().filter(|(id, _)| *id == spec.id) {
+            return scene.as_deref();
+        }
+        self.binding(spec.id).and_then(|binding| {
+            binding
+                .context
+                .scene
+                .as_ref()
+                .and_then(|scene| scene.authored_for(spec).map(|(name, _)| name))
+        })
+    }
+
+    fn scope_draft(
+        &self,
+        mut spec: TriggerSpec,
+    ) -> Result<(TriggerSpec, scenes::ContextSource), String> {
+        let context = self.binding(spec.id).map(|binding| &binding.context);
+        let mut context = context.cloned().unwrap_or_default();
+        if let Some((_, name)) = self.scene_edit.as_ref().filter(|(id, _)| *id == spec.id) {
+            context = context
+                .with_scene(&mut spec, name.clone(), &self.wheel_scenes)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok((spec, context))
+    }
+
+    fn scoped_draft_spec(&self, base: &TriggerSpec, cx: &App) -> Result<TriggerSpec, String> {
+        self.draft_spec(base, cx)
+            .and_then(|spec| self.scope_draft(spec).map(|(spec, _)| spec))
+    }
+
     fn set_trigger_mode(&mut self, mode: TriggerMode, cx: &mut Context<Self>) {
         self.trigger_mode = mode;
         // 尚未绘制手势时只切换编辑面板；保存按钮在画出形状前不可用。
@@ -2527,9 +2585,24 @@ impl Workspace {
             cx.notify();
             return;
         };
+        let mut spec = preset.spec(id);
+        if let Some(base) = self
+            .pending
+            .as_ref()
+            .filter(|base| base.id == id)
+            .or_else(|| self.binding(id).map(|binding| &binding.spec))
+        {
+            spec.process_scope = base.process_scope.clone();
+            spec.pointer_scope = base.pointer_scope.clone();
+        }
+        let scene_edit = self
+            .scene_edit
+            .clone()
+            .filter(|(draft_id, _)| *draft_id == id);
         self.clear_pending();
+        self.scene_edit = scene_edit;
+        self.scene_picker_open = false;
         self.edited_spec = None;
-        let spec = preset.spec(id);
         self.load_trigger_fields(&spec, cx);
         self.conflict = self.check_draft_trigger(&spec, editing).err();
         if editing.is_some() {
@@ -2791,8 +2864,12 @@ impl Workspace {
                 self.preset_catalog_key = Some(key);
             }
             quick_search::Destination::SettingsSection(section) => {
-                self.open_page(Page::Settings, cx);
-                self.settings_section = Some(section);
+                if section == appearance_ui::SettingsSection::ApplicationRules {
+                    self.open_application_rules(cx);
+                } else {
+                    self.open_page(Page::Settings, cx);
+                    self.settings_section = Some(section);
+                }
             }
             quick_search::Destination::Trigger(id) => {
                 self.open_page(Page::Triggers, cx);
@@ -3776,6 +3853,8 @@ impl Workspace {
 
     fn load_selected_message(&mut self, cx: &mut Context<Self>) {
         self.edited_spec = None;
+        self.scene_edit = None;
+        self.scene_picker_open = false;
         if let Some(spec) = self
             .selected
             .and_then(|id| self.binding(id))
@@ -3924,12 +4003,13 @@ impl Workspace {
             return;
         }
         let text = self.message.read(cx).text();
-        let spec = match self
+        let (spec, context) = match self
             .draft_base()
             .ok_or_else(|| "请先录制组合或选择预设。".to_string())
             .and_then(|base| self.draft_spec(base, cx))
+            .and_then(|spec| self.scope_draft(spec))
         {
-            Ok(spec) => spec,
+            Ok(draft) => draft,
             Err(error) => {
                 self.error = Some(error);
                 cx.notify();
@@ -3959,11 +4039,13 @@ impl Workspace {
                     message: text,
                     enabled: true,
                     action,
-                    context: Default::default(),
+                    context,
                 })
                 .map(Some)
         } else if let Some(id) = self.selected {
-            self.triggers.update(id, spec, text, action).map(|_| None)
+            self.triggers
+                .update(id, spec, text, action, context)
+                .map(|_| None)
         } else {
             self.error = Some("请先录制一个组合。".into());
             cx.notify();
@@ -3975,9 +4057,9 @@ impl Workspace {
                 if let Some(id) = added {
                     self.pending = None;
                     self.selected = Some(id);
-                    self.status = "触发器已添加，试着在任意窗口触发它。".into();
+                    self.status = "触发器已添加。".into();
                 } else {
-                    self.status = "触发器动作已保存。".into();
+                    self.status = "触发器已保存。".into();
                 }
                 self.edited_spec = None;
                 self.load_selected_message(cx);
@@ -4053,11 +4135,29 @@ impl Workspace {
         wheels: Option<Wheels>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        for wheel in &wheels.as_ref().unwrap_or(&self.wheels).wheels {
-            wheel_scenes::check_wheel(wheel, &scenes)
+        let plan = self
+            .prepare_binding_reload(&bindings, &scenes, wheels.as_ref(), wheels.is_some(), cx)
+            .inspect_err(|error| {
+                if wheels.is_some() && error == BINDING_RELOAD_DRAFT_CONFLICT {
+                    self.binding_reload_notice = Some(error.clone());
+                }
+            })?;
+        self.finish_binding_reload(bindings, scenes, excluded_applications, wheels, plan, cx);
+        Ok(())
+    }
+
+    fn prepare_binding_reload(
+        &self,
+        bindings: &[Binding],
+        scenes: &scenes::CompiledScenes,
+        wheels: Option<&Wheels>,
+        preserve_draft: bool,
+        cx: &App,
+    ) -> Result<BindingReload, String> {
+        for wheel in &wheels.unwrap_or(&self.wheels).wheels {
+            wheel_scenes::check_wheel(wheel, scenes)
                 .map_err(|error| format!("轮盘“{}”：{error}", wheel.name))?;
         }
-        let from_wheels = wheels.is_some();
         let by_id: HashMap<_, _> = bindings
             .iter()
             .map(|binding| (binding.spec.id, binding))
@@ -4077,7 +4177,7 @@ impl Workspace {
                 .copied(),
         );
         let selected_changed = self.selected.is_some_and(|id| retired.contains(&id));
-        if from_wheels {
+        if preserve_draft {
             let pending_collision = self
                 .pending
                 .as_ref()
@@ -4089,10 +4189,7 @@ impl Workspace {
                     .and_then(|id| self.binding(id))
                     .is_some_and(|binding| self.has_binding_edits(binding, cx));
             if pending_collision || edited_externally {
-                let reason =
-                    "外部修改与未保存的热键编辑冲突。请先返回触发器页处理草稿，再重新载入轮盘。";
-                self.binding_reload_notice = Some(reason.into());
-                return Err(reason.into());
+                return Err(BINDING_RELOAD_DRAFT_CONFLICT.into());
             }
         } else {
             retired.extend(self.pending.as_ref().map(|spec| spec.id));
@@ -4114,37 +4211,52 @@ impl Workspace {
         }) {
             return Err("待替换的动作仍在运行，请在动作结束后重新载入。".to_owned());
         }
-        if !from_wheels {
-            self.hide_wheel(cx);
-        }
-        self.close_gesture_choice(cx);
-        self.wheel_runtime_ids
-            .retain(|_, id| !by_id.contains_key(id));
-        self.wheel_source_binding = self
-            .wheel_source_binding
-            .filter(|id| by_id.contains_key(id));
         let selected = self
             .selected
             .filter(|id| by_id.contains_key(id))
             .or_else(|| bindings.first().map(|binding| binding.spec.id));
-        let refresh_editor = !from_wheels
+        let refresh_editor = !preserve_draft
             || (self.pending.is_none() && (selected_changed || selected != self.selected));
-        self.selected = selected;
+        Ok(BindingReload {
+            retired,
+            selected,
+            refresh_editor,
+            preserve_draft,
+        })
+    }
+
+    fn finish_binding_reload(
+        &mut self,
+        bindings: Vec<Binding>,
+        scenes: scenes::CompiledScenes,
+        excluded_applications: omnitrigger_core::ExcludedApplications,
+        wheels: Option<Wheels>,
+        plan: BindingReload,
+        cx: &mut Context<Self>,
+    ) {
+        if wheels.is_none() {
+            self.hide_wheel(cx);
+        }
+        self.close_gesture_choice(cx);
+        let ids: HashSet<_> = bindings.iter().map(|binding| binding.spec.id).collect();
+        self.wheel_runtime_ids.retain(|_, id| !ids.contains(id));
+        self.wheel_source_binding = self.wheel_source_binding.filter(|id| ids.contains(id));
+        self.selected = plan.selected;
         self.triggers.replace_bindings(bindings);
         self.excluded_applications.load(excluded_applications, cx);
         self.wheel_scenes = scenes;
         self.wheel_scenes_error = None;
-        if !from_wheels {
+        if !plan.preserve_draft {
             self.clear_pending();
         }
-        if refresh_editor {
+        if plan.refresh_editor {
             self.confirm_delete = None;
             self.conflict = None;
             self.preset_edit_id = None;
             self.load_selected_message(cx);
         }
         self.binding_reload_notice = None;
-        for id in retired {
+        for id in plan.retired {
             self.quick_search_recent.destinations.forget_trigger(id);
             self.cancel_mouse_shortcut_rule(id);
             self.action_status.remove(&id);
@@ -4161,11 +4273,18 @@ impl Workspace {
         }
         self.sync_bindings();
         self.refresh_panel(cx);
-        Ok(())
     }
 
     fn clear_pending(&mut self) {
         if let Some(spec) = self.pending.take() {
+            if self
+                .scene_edit
+                .as_ref()
+                .is_some_and(|(id, _)| *id == spec.id)
+            {
+                self.scene_edit = None;
+            }
+            self.scene_picker_open = false;
             self.action_status.remove(&spec.id);
         }
     }
@@ -4218,7 +4337,11 @@ impl Workspace {
             return;
         };
         match self.plugins.default_trigger(reference, id) {
-            Ok(spec) => {
+            Ok(mut spec) => {
+                if let Some(base) = self.draft_base() {
+                    spec.process_scope = base.process_scope.clone();
+                    spec.pointer_scope = base.pointer_scope.clone();
+                }
                 let editing = if self.pending.is_none() {
                     Some(id)
                 } else {

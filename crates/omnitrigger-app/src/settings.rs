@@ -28,10 +28,12 @@ use crate::wheels::{WheelActionRef, Wheels};
 use crate::window_action::WindowAction;
 
 mod edit_history;
+mod rules;
 pub(crate) use edit_history::{
     edit_backup_file, edit_history_folder_to_open, edit_revision_number, edit_versions,
     save_editor_file,
 };
+pub(super) use rules::{load_rule_definitions, save_rule_definitions};
 
 static CUSTOM_PATH: OnceLock<PathBuf> = OnceLock::new();
 const CONFIG_VERSION: u32 = 25;
@@ -977,11 +979,11 @@ fn decode(text: &str) -> Result<Vec<Binding>, String> {
 
 const DEFINITIONS_VERSION_ERROR: &str = "应用集合和场景需要版本 24 配置。";
 
-/// 配置顶层的命名定义；只在配置文件中编辑，保存时原样保留。
-#[derive(Default)]
-struct Definitions {
-    app_sets: AppSets,
-    scenes: SceneDefinitions,
+/// 配置顶层的命名定义。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Definitions {
+    pub app_sets: AppSets,
+    pub scenes: SceneDefinitions,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1311,7 +1313,7 @@ fn save_changes(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(format!("读取原配置失败，原文件已保留：{error}").into()),
     };
-    // 集合与场景只在配置文件中编辑，保存时沿用原文件中的定义。
+    // 保存绑定时沿用磁盘中的集合和场景。
     let (definitions, stored, excluded_applications) = match &original {
         Some(original) => {
             let snapshot =
@@ -1386,12 +1388,7 @@ pub(super) fn save_excluded_applications(
             return Err("全局黑名单已在其他窗口或外部文件中修改，请先重新加载触发器配置。".into());
         }
         let mut document = parse(original)?;
-        if document.version < CONFIG_VERSION {
-            for binding in &current.bindings {
-                check_scope_names(binding)?;
-            }
-            document.bindings = current.bindings.iter().map(Into::into).collect();
-        }
+        upgrade_binding_document(&mut document, &current.bindings)?;
         document
     } else {
         if !previous.names().is_empty() {
@@ -1410,6 +1407,17 @@ pub(super) fn save_excluded_applications(
     let text = serde_json::to_string_pretty(&document).map_err(|error| error.to_string())?;
     decode(&text)?;
     save_binding_document(destination, original.as_deref(), text.as_bytes())
+}
+
+fn upgrade_binding_document(document: &mut Settings, bindings: &[Binding]) -> Result<(), String> {
+    if document.version < 24 {
+        for binding in bindings {
+            check_scope_names(binding)?;
+        }
+        document.bindings = bindings.iter().map(Into::into).collect();
+    }
+    document.version = CONFIG_VERSION;
+    Ok(())
 }
 
 fn save_binding_document(

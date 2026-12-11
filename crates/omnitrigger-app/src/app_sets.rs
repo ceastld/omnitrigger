@@ -247,7 +247,7 @@ impl ScopeSources {
 }
 
 /// 配置中的范围原文；名单条目可以是进程名或 `@集合`。
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProcessScopeDto {
     #[serde(default, skip_serializing_if = "ProcessIdentityDto::is_default")]
@@ -322,7 +322,7 @@ impl ProcessScopeDto {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProcessIdentityDto {
     #[default]
