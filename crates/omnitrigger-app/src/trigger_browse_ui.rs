@@ -159,10 +159,10 @@ impl Workspace {
             .when(!align_right, |el| el.left(px(0.)))
             .min_w(px(176.))
             .p(px(4.))
-            .rounded(px(10.))
+            .rounded(px(8.))
             .border_1()
             .border_color(rgb(theme::BORDER_MID))
-            .bg(rgb(theme::INSPECTOR))
+            .bg(rgb(theme::SURFACE))
             .shadow(theme::lift(0.45))
             .occlude()
             .flex()
@@ -172,20 +172,18 @@ impl Workspace {
             list = list.child(
                 div()
                     .id(("trigger-option", element * 100 + index as u64))
-                    .h(px(30.))
-                    .px(px(9.))
-                    .rounded(px(6.))
+                    .h(px(28.))
+                    .px(px(8.))
+                    .rounded(px(5.))
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .text_size(px(12.5))
+                    .text_size(px(12.))
                     .cursor_pointer()
                     .when(selected, |el| {
-                        el.bg(rgb(theme::SELECTED))
-                            .text_color(rgb(theme::ACCENT))
-                            .font_weight(FontWeight::SEMIBOLD)
+                        el.bg(rgb(theme::SURFACE_HI)).text_color(rgb(theme::ACCENT))
                     })
-                    .hover(|style| style.bg(rgb(theme::SURFACE)))
+                    .hover(|style| style.bg(rgb(theme::SURFACE_HI)))
                     .child(div().flex_1().whitespace_nowrap().child(label))
                     .when_some(count, |el, count| {
                         el.child(
@@ -209,18 +207,14 @@ impl Workspace {
                     .id(("trigger-menu", element))
                     .h(px(28.))
                     .px(px(10.))
-                    .rounded(px(7.))
+                    .rounded(px(14.))
                     .border_1()
                     .border_color(if active || open {
                         rgb(theme::ACCENT_LINE)
                     } else {
-                        rgb(theme::SURFACE)
+                        rgb(theme::BORDER_MID)
                     })
-                    .bg(rgb(if active {
-                        theme::ACCENT_BG
-                    } else {
-                        theme::SURFACE
-                    }))
+                    .when(active, |el| el.bg(rgb(theme::ACCENT_BG)))
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -232,7 +226,7 @@ impl Workspace {
                     }))
                     .whitespace_nowrap()
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HI)))
+                    .hover(|style| style.border_color(rgb(theme::BORDER_HI)))
                     .child(text)
                     .child(
                         div()
@@ -273,13 +267,13 @@ impl Workspace {
         let search = div()
             .h(px(34.))
             .px(px(12.))
-            .rounded(px(9.))
-            .bg(rgb(theme::SURFACE))
+            .rounded(px(6.))
+            .bg(rgb(theme::BACKGROUND))
             .border_1()
             .border_color(if focused {
-                theme::hsla(theme::ACCENT, 0.8)
+                theme::hsla(theme::ACCENT, 0.7)
             } else {
-                rgb(theme::BORDER).into()
+                rgb(theme::BORDER_MID).into()
             })
             .flex()
             .items_center()
@@ -461,19 +455,25 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(10.))
-            .pl(px(10.))
-            .pr(px(14.))
+            .pl(px(12.))
+            .pr(px(12.))
             .py(px(10.))
-            .rounded(px(10.))
+            .rounded(px(6.))
             .border_1()
+            .border_color(hsla(theme::BORDER, 0.))
             .when(selected, |el| {
-                el.bg(rgb(theme::SELECTED))
-                    .border_color(rgb(theme::ACCENT_LINE))
+                el.bg(rgb(theme::SELECTED)).child(
+                    div()
+                        .absolute()
+                        .left(px(-1.))
+                        .top(px(18.))
+                        .bottom(px(18.))
+                        .w(px(2.))
+                        .rounded(px(2.))
+                        .bg(rgb(theme::ACCENT)),
+                )
             })
-            .when(!selected, |el| {
-                el.border_color(hsla(theme::BORDER, 0.))
-                    .hover(|s| s.bg(rgb(theme::ROW)).border_color(rgb(theme::BORDER)))
-            })
+            .when(!selected, |el| el.hover(|s| s.bg(rgb(theme::ROW))))
             .child(
                 div()
                     .id(("row", id))
@@ -484,7 +484,7 @@ impl Workspace {
                     .gap(px(10.))
                     .cursor_pointer()
                     .when(!binding.enabled, |el| el.opacity(0.45))
-                    .child(icon_tile(glyph, tint, 32.))
+                    .child(icon_tile(glyph, tint, 28.))
                     .child(
                         div()
                             .flex_1()
@@ -630,19 +630,21 @@ impl Workspace {
         let mut nav = div()
             .id("trigger-nav")
             .flex_none()
-            .w(px(156.))
+            .w(px(168.))
             .h_full()
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(px(1.))
+            .gap(px(2.))
+            .pr(px(10.))
+            .border_r_1()
+            .border_color(rgb(theme::DIVIDER))
             .child(
                 div()
                     .px(px(10.))
-                    .pt(px(4.))
+                    .pt(px(2.))
                     .pb(px(6.))
                     .text_size(px(11.))
-                    .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(theme::TEXT_FAINT))
                     .child("分组"),
             );
@@ -670,7 +672,7 @@ impl Workspace {
                     .relative()
                     .h(px(30.))
                     .px(px(10.))
-                    .rounded(px(7.))
+                    .rounded(px(6.))
                     .flex()
                     .items_center()
                     .gap(px(8.))
@@ -681,12 +683,23 @@ impl Workspace {
                     } else if all_disabled {
                         theme::TEXT_FAINT
                     } else {
-                        theme::TEXT_MUTED
+                        theme::TEXT_DIM
                     }))
                     .when(active, |el| {
-                        el.bg(rgb(theme::SURFACE)).font_weight(FontWeight::SEMIBOLD)
+                        el.bg(rgb(theme::SURFACE_HI))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(0.))
+                                    .top(px(8.))
+                                    .bottom(px(8.))
+                                    .w(px(2.))
+                                    .rounded(px(2.))
+                                    .bg(rgb(theme::ACCENT)),
+                            )
                     })
-                    .when(!active, |el| el.hover(|s| s.bg(rgb(theme::SURFACE))))
+                    .when(!active, |el| el.hover(|s| s.bg(rgb(theme::ROW))))
                     .child(
                         div()
                             .flex_1()
@@ -1334,7 +1347,7 @@ impl Workspace {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(px(3.))
+            .gap(px(2.))
             .when(dim, |el| el.opacity(0.6));
         let mut nav = None;
         let mut selection_visible = false;
@@ -1369,9 +1382,7 @@ impl Workspace {
                         }
                     }
                 }
-                // 窄窗口下列表本身已有分组标题，省下导航宽度给行内容。
-                let roomy = f32::from(window.viewport_size().width) >= 1360.;
-                if grouped && groups.len() > 1 && roomy {
+                if grouped && groups.len() > 1 {
                     nav = Some(self.render_group_nav(&groups, &headers, cx));
                 }
             }
@@ -1410,10 +1421,10 @@ impl Workspace {
             .flex_1()
             .min_w_0()
             .h_full()
-            .pt(px(4.))
-            .pb(px(14.))
-            .pl(px(24.))
-            .pr(px(20.))
+            .pt(px(6.))
+            .pb(px(16.))
+            .pl(px(20.))
+            .pr(px(18.))
             .flex()
             .flex_col()
             .gap(px(14.))

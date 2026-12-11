@@ -106,7 +106,7 @@ fn segment(
         .text_size(px(14.))
         .cursor_pointer()
         .when(active, |el| {
-            el.bg(rgb(theme::SURFACE_HI)).text_color(rgb(theme::TEXT))
+            el.bg(rgb(0x343945)).text_color(rgb(theme::TEXT))
         })
         .when(!active, |el| {
             el.text_color(rgb(MUTED))
@@ -236,7 +236,7 @@ impl Workspace {
             .gap(px(4.))
             .p(px(4.))
             .rounded(px(12.))
-            .bg(rgb(theme::SURFACE));
+            .bg(rgb(0x24272f));
         for (index, item) in self.wheels.wheels.iter().enumerate() {
             let id = item.id.clone();
             let active = wheel.is_some_and(|wheel| wheel.id == item.id);
@@ -472,7 +472,7 @@ impl Workspace {
                 .p(px(4.))
                 .rounded(px(10.))
                 .border_1()
-                .border_color(rgb(theme::BORDER_MID))
+                .border_color(rgb(0x333944))
                 .bg(rgb(TILE))
                 .shadow(theme::lift(0.45))
                 .occlude()
@@ -499,8 +499,8 @@ impl Workspace {
                         .text_size(px(13.))
                         .truncate()
                         .cursor_pointer()
-                        .when(active, |el| el.bg(rgb(theme::SURFACE_HI)))
-                        .hover(|style| style.bg(rgb(theme::SURFACE)))
+                        .when(active, |el| el.bg(rgb(0x2a2f38)))
+                        .hover(|style| style.bg(rgb(0x262b34)))
                         .child(name)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.set_wheel_scope(choice.clone(), cx)
@@ -527,9 +527,9 @@ impl Workspace {
                                     .border_color(if open {
                                         theme::hsla(tint, 0.8)
                                     } else {
-                                        rgb(theme::BORDER_MID).into()
+                                        rgb(0x333944).into()
                                     })
-                                    .bg(rgb(theme::SIDEBAR))
+                                    .bg(rgb(0x101216))
                                     .flex()
                                     .items_center()
                                     .justify_between()
@@ -755,7 +755,7 @@ impl Workspace {
                 .gap(px(6.))
                 .text_size(px(14.))
                 .child(div().text_color(rgb(theme::TEXT)).child(key))
-                .child(div().text_color(rgb(theme::TEXT_MUTED)).child(text))
+                .child(div().text_color(rgb(0xa7aeba)).child(text))
         };
         let mut rings = div()
             .flex()
