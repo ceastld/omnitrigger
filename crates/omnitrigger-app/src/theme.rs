@@ -210,11 +210,7 @@ pub fn hsla(color: u32, alpha: f32) -> Hsla {
 
 /// 在当前主题下把 `color` 向 `toward` 混合 `amount`，用于悬停和按下态。
 pub fn shade(color: u32, toward: u32, amount: f32) -> Rgba {
-    gpui::rgb(mix(
-        resolve_color(toward),
-        resolve_color(color),
-        amount,
-    ))
+    gpui::rgb(mix(resolve_color(toward), resolve_color(color), amount))
 }
 
 /// 实心色块的悬停色：深色主题提亮，浅色主题压暗。

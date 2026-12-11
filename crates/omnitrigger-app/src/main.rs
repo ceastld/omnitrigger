@@ -4706,7 +4706,8 @@ impl Workspace {
                     theme::TEXT_MUTED
                 }))
                 .when(active, |el| {
-                    el.bg(rgb(theme::SELECTED)).font_weight(FontWeight::SEMIBOLD)
+                    el.bg(rgb(theme::SELECTED))
+                        .font_weight(FontWeight::SEMIBOLD)
                 })
                 .when(!active, |el| {
                     el.hover(|s| s.bg(rgb(theme::SURFACE)).text_color(rgb(theme::TEXT)))
