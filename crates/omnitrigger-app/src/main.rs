@@ -4768,84 +4768,101 @@ impl Workspace {
                 .child(label)
         };
 
+        let title = div()
+            .h(px(header.max(36.) + 12.))
+            .flex_none()
+            .mx(px(14.))
+            .px(px(4.))
+            .flex()
+            .items_center()
+            .gap(px(11.))
+            .window_control_area(WindowControlArea::Drag)
+            .child(logo(30.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::BOLD)
+                            .child("OmniTrigger"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(rgb(theme::TEXT_FAINT))
+                            .child("组合输入触发引擎"),
+                    ),
+            );
+        let links = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(group("工作区"))
+            .child(nav(
+                "nav-triggers",
+                Page::Triggers,
+                Some(self.triggers.bindings().len()),
+            ))
+            .child(nav("nav-actions", Page::Actions, None))
+            .child(nav(
+                "nav-wheels",
+                Page::Wheels,
+                Some(self.wheels.wheels.len()),
+            ))
+            .child(nav("nav-presets", Page::Presets, None))
+            .child(nav("nav-extensions", Page::Extensions, None))
+            .child(nav("nav-text-history", Page::TextHistory, None))
+            .child(div().h(px(10.)))
+            .child(group("监控"))
+            .child(nav(
+                "nav-history",
+                Page::History,
+                (!self.hits.is_empty()).then_some(self.hits.len()),
+            ))
+            .child(nav("nav-diagnostics", Page::Diagnostics, None));
+        let scroll = div()
+            .id("sidebar-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .px(px(14.))
+                    .child(status)
+                    .child(launcher)
+                    .child(links),
+            );
+
         div()
             .w(px(192.))
             .flex_none()
             .h_full()
-            .relative()
             .overflow_hidden()
             .bg(rgb(theme::SIDEBAR))
             .border_r_1()
             .border_color(rgb(theme::DIVIDER))
+            .pb(px(14.))
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(title)
+            .child(
+                self.smooth_scroll
+                    .wrap("sidebar-scroll", scroll)
+                    .with_scrollbar(),
+            )
             .child(
                 div()
-                    .size_full()
-                    .px(px(14.))
-                    .pb(px(14.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.))
-                    .child(
-                        // 应用名占据标题栏左侧，可拖动窗口。
-                        div()
-                            .h(px(header.max(36.) + 12.))
-                            .flex_none()
-                            .px(px(4.))
-                            .flex()
-                            .items_center()
-                            .gap(px(11.))
-                            .window_control_area(WindowControlArea::Drag)
-                            .child(logo(30.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .text_size(px(15.))
-                                            .font_weight(FontWeight::BOLD)
-                                            .child("OmniTrigger"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(10.5))
-                                            .text_color(rgb(theme::TEXT_FAINT))
-                                            .child("组合输入触发引擎"),
-                                    ),
-                            ),
-                    )
-                    .child(status)
-                    .child(launcher)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(group("工作区"))
-                            .child(nav(
-                                "nav-triggers",
-                                Page::Triggers,
-                                Some(self.triggers.bindings().len()),
-                            ))
-                            .child(nav("nav-actions", Page::Actions, None))
-                            .child(nav(
-                                "nav-wheels",
-                                Page::Wheels,
-                                Some(self.wheels.wheels.len()),
-                            ))
-                            .child(nav("nav-presets", Page::Presets, None))
-                            .child(nav("nav-extensions", Page::Extensions, None))
-                            .child(nav("nav-text-history", Page::TextHistory, None))
-                            .child(div().h(px(10.)))
-                            .child(group("监控"))
-                            .child(nav(
-                                "nav-history",
-                                Page::History,
-                                (!self.hits.is_empty()).then_some(self.hits.len()),
-                            ))
-                            .child(nav("nav-diagnostics", Page::Diagnostics, None)),
-                    )
-                    .child(div().flex_1())
+                    .mx(px(14.))
+                    .flex_none()
                     .child(nav("nav-settings", Page::Settings, None)),
             )
     }

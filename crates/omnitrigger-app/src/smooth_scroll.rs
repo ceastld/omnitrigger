@@ -8,10 +8,13 @@ use std::{
 };
 
 use gpui::{
-    point, prelude::*, px, AnyElement, App, Bounds, DispatchPhase, Div, Element, ElementId,
-    EntityId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, LayoutId,
-    MouseDownEvent, Pixels, ScrollDelta, ScrollHandle, ScrollWheelEvent, Stateful, Window,
+    fill, point, prelude::*, px, size, AnyElement, App, Bounds, DispatchPhase, Div, Element,
+    ElementId, EntityId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollHandle,
+    ScrollWheelEvent, Stateful, Window,
 };
+
+use crate::theme;
 
 const DURATION: Duration = Duration::from_millis(120);
 const POSITION_EPSILON: f32 = 0.05;
@@ -29,6 +32,7 @@ struct Region {
     frame_pending: bool,
     paints: u64,
     last_tick_paint: Option<u64>,
+    scrollbar_grab: Option<Pixels>,
 }
 
 impl Region {
@@ -39,6 +43,7 @@ impl Region {
             frame_pending: false,
             paints: 0,
             last_tick_paint: None,
+            scrollbar_grab: None,
         }
     }
 
@@ -89,6 +94,7 @@ impl ScrollRegions {
         SmoothScroll {
             inner: element.track_scroll(&handle).into_any_element(),
             state,
+            scrollbar: false,
         }
     }
 
@@ -109,6 +115,14 @@ impl ScrollRegions {
 pub struct SmoothScroll {
     inner: AnyElement,
     state: SmoothState,
+    scrollbar: bool,
+}
+
+impl SmoothScroll {
+    pub fn with_scrollbar(mut self) -> Self {
+        self.scrollbar = true;
+        self
+    }
 }
 
 impl IntoElement for SmoothScroll {
@@ -160,7 +174,7 @@ impl Element for SmoothScroll {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _: &mut (),
         hitbox: &mut Hitbox,
         window: &mut Window,
@@ -175,6 +189,9 @@ impl Element for SmoothScroll {
             let actual = f32::from(state.handle.offset().y);
             state.motion.observe(actual);
             state.paints = state.paints.wrapping_add(1);
+        }
+        if self.scrollbar {
+            paint_scrollbar(bounds, hitbox, self.state.clone(), owner, window);
         }
         let click_state = self.state.clone();
         let click_hitbox = hitbox.clone();
@@ -230,6 +247,145 @@ impl Element for SmoothScroll {
             }
         });
     }
+}
+
+#[derive(Clone, Copy)]
+struct Scrollbar {
+    track: Bounds<Pixels>,
+    thumb: Bounds<Pixels>,
+    limit: Pixels,
+}
+
+impl Scrollbar {
+    fn new(bounds: Bounds<Pixels>, limit: Pixels, offset: Pixels) -> Option<Self> {
+        let track_height = bounds.size.height - px(4.);
+        if track_height <= px(0.) || limit <= px(0.) {
+            return None;
+        }
+        let viewport = f32::from(bounds.size.height);
+        let proportion = viewport / (viewport + f32::from(limit));
+        let thumb_height = (track_height * proportion).max(px(24.).min(track_height * 0.8));
+        if thumb_height >= track_height {
+            return None;
+        }
+        let track = Bounds::new(
+            point(
+                bounds.origin.x + bounds.size.width - px(12.),
+                bounds.origin.y + px(2.),
+            ),
+            size(px(11.), track_height),
+        );
+        let fraction = (f32::from(-offset) / f32::from(limit)).clamp(0., 1.);
+        let thumb = Bounds::new(
+            point(
+                track.origin.x,
+                track.origin.y + (track_height - thumb_height) * fraction,
+            ),
+            size(track.size.width, thumb_height),
+        );
+        Some(Self {
+            track,
+            thumb,
+            limit,
+        })
+    }
+
+    fn offset_at(&self, pointer: Pixels, grab: Pixels) -> Pixels {
+        let travel = f32::from(self.track.size.height - self.thumb.size.height);
+        let fraction = (f32::from(pointer - grab - self.track.origin.y) / travel).clamp(0., 1.);
+        -self.limit * fraction
+    }
+}
+
+fn paint_scrollbar(
+    bounds: Bounds<Pixels>,
+    hitbox: &Hitbox,
+    region: SmoothState,
+    owner: EntityId,
+    window: &mut Window,
+) {
+    let (handle, dragging) = {
+        let state = region.borrow();
+        (state.handle.clone(), state.scrollbar_grab.is_some())
+    };
+    let Some(bar) = Scrollbar::new(bounds, handle.max_offset().height, handle.offset().y) else {
+        region.borrow_mut().scrollbar_grab = None;
+        return;
+    };
+    for (bounds, color) in [
+        (bar.track, theme::BORDER),
+        (
+            bar.thumb,
+            if dragging {
+                theme::TEXT_MUTED
+            } else {
+                theme::TEXT_DIM
+            },
+        ),
+    ] {
+        let rail = Bounds::new(
+            point(bounds.origin.x + px(4.), bounds.origin.y),
+            size(px(5.), bounds.size.height),
+        );
+        window.paint_quad(fill(rail, theme::rgb(color)).corner_radii(px(2.5)));
+    }
+
+    let down_region = region.clone();
+    let down_handle = handle.clone();
+    let hitbox = hitbox.clone();
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+        if phase != DispatchPhase::Capture
+            || event.button != MouseButton::Left
+            || !hitbox.is_hovered(window)
+            || !bar.track.contains(&event.position)
+        {
+            return;
+        }
+        let grab = if bar.thumb.contains(&event.position) {
+            event.position.y - bar.thumb.origin.y
+        } else {
+            bar.thumb.size.height * 0.5
+        };
+        let mut state = down_region.borrow_mut();
+        state.motion.cancel();
+        state.scrollbar_grab = Some(grab);
+        down_handle.set_offset(point(
+            down_handle.offset().x,
+            bar.offset_at(event.position.y, grab),
+        ));
+        cx.stop_propagation();
+        cx.notify(owner);
+    });
+
+    let move_region = region.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+        if phase != DispatchPhase::Capture {
+            return;
+        }
+        let mut state = move_region.borrow_mut();
+        let Some(grab) = state.scrollbar_grab else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            state.scrollbar_grab = None;
+        } else {
+            handle.set_offset(point(
+                handle.offset().x,
+                bar.offset_at(event.position.y, grab),
+            ));
+            cx.stop_propagation();
+        }
+        cx.notify(owner);
+    });
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+        if phase == DispatchPhase::Capture
+            && event.button == MouseButton::Left
+            && region.borrow_mut().scrollbar_grab.take().is_some()
+        {
+            cx.stop_propagation();
+            cx.notify(owner);
+        }
+    });
 }
 
 fn queue_frame(state: &SmoothState, owner: EntityId, window: &Window) {
@@ -350,6 +506,19 @@ impl Motion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scrollbar_is_hidden_when_content_fits_and_reaches_both_scroll_limits() {
+        let bounds = Bounds::new(point(px(0.), px(30.)), size(px(192.), px(200.)));
+        assert!(Scrollbar::new(bounds, px(0.), px(0.)).is_none());
+        let limit = px(240.);
+        let top = Scrollbar::new(bounds, limit, px(0.)).unwrap();
+        let bottom = Scrollbar::new(bounds, limit, -limit).unwrap();
+        let grab = px(8.);
+        assert_eq!(top.offset_at(top.thumb.origin.y + grab, grab), px(0.));
+        assert_eq!(top.offset_at(bottom.thumb.origin.y + grab, grab), -limit);
+        assert_eq!(bottom.offset_at(px(1_000.), grab), -limit);
+    }
 
     #[test]
     fn first_frame_after_idle_runs_before_paint_and_hidden_regions_stop_afterwards() {
