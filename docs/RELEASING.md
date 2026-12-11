@@ -70,7 +70,7 @@ git tag -a v0.1.0 -m "release: 发布 Windows 预览版 0.1.0"
 git push origin v0.1.0
 ```
 
-后续版本先更新 `Cargo.toml` 的工作区版本、同步 `Cargo.lock` 中本项目包版本及对应发布说明，再创建匹配标签。发布后核对构建、发布、更新服务通知作业，以及公开 Release、资产文件名、大小和 SHA-256。
+后续版本先更新 `Cargo.toml` 的工作区版本、同步根目录和 `tools/js-engine-probe` 的 `Cargo.lock` 中本项目包版本，并编写对应发布说明，再创建匹配标签。发布后核对构建、发布、更新服务通知作业，以及公开 Release、资产文件名、大小和 SHA-256。
 
 ## 应用内更新契约
 
