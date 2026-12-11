@@ -821,5 +821,8 @@ jobs:
       - name: 运行核心测试
         run: cargo test -p omnitrigger-core --locked
 
+      - name: 运行账号和同步服务测试
+        run: cargo test -p omnitrigger-sync -p omnitrigger-sync-server --locked
+
       - name: 检查核心代码
         run: cargo clippy -p omnitrigger-core --all-targets --locked -- -D warnings

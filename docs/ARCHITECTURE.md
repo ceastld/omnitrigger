@@ -104,7 +104,7 @@ Hook 回调只做有界状态更新、匹配与排队。动作、磁盘、网络
 
 ## 通用动作：`omnitrigger-actions`
 
-本节描述当前已实现的执行层。独立用户动作、SQLite 持久化及自建账号的个人多设备同步属于下一阶段，目标边界见[账号工作区与同步设计](ACCOUNT_WORKSPACE.md)。当前目录加载和绑定内嵌动作仍需按该数据模型迁移。
+本节描述当前已实现的执行层。独立用户动作和动作存储迁移属于后续计划。[账号与数据同步](ACCOUNT_WORKSPACE.md)支持基础设置和基础触发器，动作包仍从本机目录加载。
 
 `ActionSpec::Invoke(ActionCall)` 是应用的通用扩展入口，保存包 ID、动作 ID、契约版本和 JSON 输入。`PackageCatalog` 读取本地包描述，`ActionService` 管理配额与调用生命周期，`RuntimeRegistry` 根据动作声明的运行时选择 `ActionRuntime`。当前 `NodeRuntime` 调用包内的 JS 默认导出，并接收版本化的结构化结果。
 
