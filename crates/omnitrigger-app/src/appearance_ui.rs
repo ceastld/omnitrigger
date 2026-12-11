@@ -77,13 +77,8 @@ pub(super) struct ExcludedApplicationsUi {
 
 impl ExcludedApplicationsUi {
     pub(super) fn new(saved: ExcludedApplications, cx: &mut Context<Workspace>) -> Self {
-        let input = cx.new(|cx| {
-            let mut input = MessageInput::new(cx);
-            input.set_placeholder("例如 game.exe");
-            input.set_text(saved.names().join("; "), cx);
-            input
-        });
-        cx.observe(&input, |_, _, cx| cx.notify()).detach();
+        let input =
+            crate::process_picker::list_input("例如 game.exe", saved.names().join("; "), cx);
         Self {
             saved,
             input,

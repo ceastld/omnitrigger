@@ -40,7 +40,10 @@ fn visit_running_processes(mut visit: impl FnMut(u32, String)) -> windows::core:
 /// 返回运行中进程的映像名称，供用户选择应用范围。
 pub fn running_process_names() -> Result<Vec<String>, String> {
     let mut names = std::collections::BTreeMap::new();
-    visit_running_processes(|_, name| {
+    visit_running_processes(|pid, name| {
+        if pid == 0 {
+            return;
+        }
         if let Some(key) = omnitrigger_core::canonical_process_name(&name) {
             names.entry(key).or_insert(name);
         }

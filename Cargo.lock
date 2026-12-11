@@ -3039,6 +3039,7 @@ dependencies = [
  "chrono",
  "embed-resource",
  "gpui",
+ "image",
  "jiff",
  "num-bigint",
  "num-rational",

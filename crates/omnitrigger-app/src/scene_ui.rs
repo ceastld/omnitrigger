@@ -225,14 +225,14 @@ impl Workspace {
         });
         self.application_rules.error = None;
         self.application_rules.status = None;
-        self.process_picker.close();
+        self.process_picker.close(cx);
         cx.notify();
     }
 
     fn close_rule(&mut self, cx: &mut Context<Self>) {
         self.application_rules.draft = None;
         self.application_rules.error = None;
-        self.process_picker.close();
+        self.process_picker.close(cx);
         cx.notify();
     }
 
@@ -243,7 +243,7 @@ impl Workspace {
         }) = &mut self.application_rules.draft
         {
             apply(fields);
-            self.process_picker.close();
+            self.process_picker.close(cx);
             cx.notify();
         }
     }

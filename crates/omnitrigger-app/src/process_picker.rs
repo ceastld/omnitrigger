@@ -1,8 +1,14 @@
 //! 共享进程选择器。读取进程快照在后台运行，配置中只写入进程名称。
 
-use crate::{caption, message_input::MessageInput, section_title, theme, Workspace};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+use crate::{caption, icon, message_input::MessageInput, section_title, theme, Icon, Workspace};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, Focusable, KeyDownEvent, Window,
+    div, img, prelude::*, px, AnyElement, App, Context, Entity, Focusable, KeyDownEvent,
+    RenderImage, Window,
 };
 
 const RESULT_LIMIT: usize = 8;
@@ -29,7 +35,13 @@ pub(super) fn list_input(
         input.set_text(value, cx);
         input
     });
-    cx.observe(&input, |_, _, cx| cx.notify()).detach();
+    cx.observe(&input, |this, input, cx| {
+        if this.process_picker.for_field(&input) {
+            this.load_visible_process_icons(cx);
+        }
+        cx.notify();
+    })
+    .detach();
     input
 }
 
@@ -40,10 +52,117 @@ fn name_key(name: &str) -> String {
     omnitrigger_core::canonical_process_name(name).unwrap_or_else(|| name.to_owned())
 }
 
+enum ProcessEntryKind {
+    Executable { window_title: Option<String> },
+    AppSet,
+    ShellSurface,
+}
+
+struct ProcessEntry {
+    name: String,
+    kind: ProcessEntryKind,
+}
+
+impl ProcessEntry {
+    fn extra(name: String) -> Self {
+        let kind = if name.starts_with('@') {
+            ProcessEntryKind::AppSet
+        } else {
+            ProcessEntryKind::ShellSurface
+        };
+        Self { name, kind }
+    }
+
+    fn label(&self) -> &str {
+        match (&self.kind, self.name.as_str()) {
+            (ProcessEntryKind::ShellSurface, "desktop") => "桌面",
+            (ProcessEntryKind::ShellSurface, "taskbar") => "任务栏",
+            _ => &self.name,
+        }
+    }
+
+    fn description(&self) -> Option<&str> {
+        match &self.kind {
+            ProcessEntryKind::Executable { window_title } => window_title.as_deref(),
+            ProcessEntryKind::AppSet => Some("应用集合"),
+            ProcessEntryKind::ShellSurface => Some(&self.name),
+        }
+    }
+
+    fn match_rank(&self, query: &str) -> Option<u8> {
+        let name = self.name.to_lowercase();
+        let label = self.label().to_lowercase();
+        if name.starts_with(query) || label.starts_with(query) {
+            Some(0)
+        } else if name.contains(query) || label.contains(query) {
+            Some(1)
+        } else if matches!(self.kind, ProcessEntryKind::Executable { .. })
+            && self
+                .description()
+                .is_some_and(|title| title.to_lowercase().contains(query))
+        {
+            Some(2)
+        } else {
+            None
+        }
+    }
+
+    fn fallback_icon(&self) -> Icon {
+        match self.kind {
+            ProcessEntryKind::Executable { .. } => Icon::Browser,
+            ProcessEntryKind::AppSet => Icon::Layers,
+            ProcessEntryKind::ShellSurface => Icon::Panel,
+        }
+    }
+}
+
+fn running_entries() -> Result<Vec<ProcessEntry>, String> {
+    let names = omnitrigger_windows::running_process_names()?;
+    let mut titles = HashMap::new();
+    for window in omnitrigger_windows::list_open_windows().unwrap_or_default() {
+        if let Some(name) = window.process {
+            titles.entry(name_key(&name)).or_insert(window.title);
+        }
+    }
+    let mut entries = names
+        .into_iter()
+        .map(|name| {
+            let window_title = titles
+                .remove(&name_key(&name))
+                .filter(|title| !title.eq_ignore_ascii_case(&name));
+            ProcessEntry {
+                name,
+                kind: ProcessEntryKind::Executable { window_title },
+            }
+        })
+        .collect::<Vec<_>>();
+    entries.sort_by_key(|entry| entry.description().is_none());
+    Ok(entries)
+}
+
+fn load_process_icons(names: Vec<String>) -> Vec<(String, Option<Arc<RenderImage>>)> {
+    let references: Vec<_> = names.iter().map(String::as_str).collect();
+    let mut icons = omnitrigger_windows::running_process_icons(&references);
+    let size = omnitrigger_windows::PROCESS_ICON_SIZE;
+    names
+        .into_iter()
+        .map(|name| {
+            let key = name_key(&name);
+            let image = icons
+                .remove(&key)
+                .and_then(|pixels| image::RgbaImage::from_raw(size, size, pixels))
+                .map(|buffer| Arc::new(RenderImage::new([image::Frame::new(buffer)])));
+            (key, image)
+        })
+        .collect()
+}
+
 pub(super) struct ProcessPicker {
     query: Entity<MessageInput>,
     target: Option<Entity<MessageInput>>,
-    entries: Vec<String>,
+    entries: Vec<ProcessEntry>,
+    icons: HashMap<String, Option<Arc<RenderImage>>>,
+    loading_icons: bool,
     active: usize,
     loading: bool,
     error: Option<String>,
@@ -59,6 +178,7 @@ impl ProcessPicker {
         });
         cx.observe(&query, |this, _, cx| {
             this.process_picker.active = 0;
+            this.load_visible_process_icons(cx);
             cx.notify();
         })
         .detach();
@@ -66,6 +186,8 @@ impl ProcessPicker {
             query,
             target: None,
             entries: Vec::new(),
+            icons: HashMap::new(),
+            loading_icons: false,
             active: 0,
             loading: false,
             error: None,
@@ -73,17 +195,27 @@ impl ProcessPicker {
         }
     }
 
-    pub(super) fn close(&mut self) {
+    pub(super) fn close(&mut self, cx: &mut App) {
         self.target = None;
+        self.entries.clear();
         self.generation = self.generation.wrapping_add(1);
+        self.loading_icons = false;
+        let icons = std::mem::take(&mut self.icons);
+        if !icons.is_empty() {
+            cx.defer(move |cx| {
+                for image in icons.into_values().flatten() {
+                    cx.drop_image(image, None);
+                }
+            });
+        }
     }
 
     fn for_field(&self, field: &Entity<MessageInput>) -> bool {
         self.target.as_ref() == Some(field)
     }
 
-    fn matches(&self, target: &Entity<MessageInput>, cx: &App) -> (Vec<String>, usize) {
-        let existing: std::collections::BTreeSet<_> = list_text(target, cx)
+    fn matches(&self, target: &Entity<MessageInput>, cx: &App) -> (Vec<&ProcessEntry>, usize) {
+        let mut seen: HashSet<_> = list_text(target, cx)
             .iter()
             .map(|entry| name_key(entry))
             .collect();
@@ -91,17 +223,13 @@ impl ProcessPicker {
         let mut matches: Vec<_> = self
             .entries
             .iter()
-            .filter(|entry| !existing.contains(&name_key(entry)))
-            .filter(|entry| entry.to_lowercase().contains(&query))
+            .filter_map(|entry| entry.match_rank(&query).map(|rank| (rank, entry)))
+            .filter(|(_, entry)| seen.insert(name_key(&entry.name)))
             .collect();
-        if !query.is_empty() {
-            matches.sort_by_key(|entry| !entry.to_lowercase().starts_with(&query));
-        }
+        matches.sort_by_key(|(rank, _)| *rank);
         let count = matches.len();
-        (
-            matches.into_iter().take(RESULT_LIMIT).cloned().collect(),
-            count,
-        )
+        matches.truncate(RESULT_LIMIT);
+        (matches.into_iter().map(|(_, entry)| entry).collect(), count)
     }
 }
 
@@ -114,20 +242,20 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.process_picker.for_field(&field) {
-            self.process_picker.close();
+            self.process_picker.close(cx);
             cx.notify();
             return;
         }
         let picker = &mut self.process_picker;
-        picker.close();
+        picker.close(cx);
         let generation = picker.generation;
         picker.target = Some(field);
         let placeholder = if extras.is_empty() {
-            "搜索进程名"
+            "搜索进程名或窗口标题"
         } else {
-            "搜索进程名、集合名或系统界面"
+            "搜索进程、窗口标题或集合"
         };
-        picker.entries = extras;
+        picker.entries = extras.into_iter().map(ProcessEntry::extra).collect();
         picker.loading = true;
         picker.error = None;
         picker.active = 0;
@@ -140,7 +268,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async { omnitrigger_windows::running_process_names() })
+                .spawn(async { running_entries() })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let state = &mut this.process_picker;
@@ -152,6 +280,45 @@ impl Workspace {
                     Ok(entries) => state.entries.extend(entries),
                     Err(error) => state.error = Some(error),
                 }
+                this.load_visible_process_icons(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_visible_process_icons(&mut self, cx: &mut Context<Self>) {
+        let picker = &mut self.process_picker;
+        let Some(target) = picker.target.as_ref().filter(|_| !picker.loading_icons) else {
+            return;
+        };
+        let names: Vec<_> = picker
+            .matches(target, cx)
+            .0
+            .into_iter()
+            .filter(|entry| matches!(entry.kind, ProcessEntryKind::Executable { .. }))
+            .filter(|entry| !picker.icons.contains_key(&name_key(&entry.name)))
+            .map(|entry| entry.name.clone())
+            .collect();
+        if names.is_empty() {
+            return;
+        }
+        picker.loading_icons = true;
+        let generation = picker.generation;
+        cx.spawn(async move |this, cx| {
+            let icons = cx
+                .background_executor()
+                .spawn(async move { load_process_icons(names) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let picker = &mut this.process_picker;
+                if generation != picker.generation {
+                    return;
+                }
+                picker.loading_icons = false;
+                picker.icons.extend(icons);
+                // 搜索可能在上一批图标加载期间再次变化。
+                this.load_visible_process_icons(cx);
                 cx.notify();
             });
         })
@@ -168,7 +335,7 @@ impl Workspace {
                 entries.push(value.to_owned());
                 field.update(cx, |input, cx| input.set_text(entries.join("; "), cx));
             }
-            self.process_picker.close();
+            self.process_picker.close(cx);
             field.read(cx).focus_handle(cx).focus(window);
             cx.notify();
         }
@@ -200,10 +367,19 @@ impl Workspace {
             .iter()
             .enumerate()
             .map(|(index, entry)| {
-                let value = entry.clone();
+                let value = entry.name.clone();
+                let graphic = picker
+                    .icons
+                    .get(&name_key(&value))
+                    .and_then(Option::as_ref)
+                    .cloned()
+                    .map(|image| img(image).size(px(22.)).into_any_element())
+                    .unwrap_or_else(|| {
+                        icon(entry.fallback_icon(), 17., theme::TEXT_MUTED).into_any_element()
+                    });
                 theme::button(
                     ("process-picker-option", index as u64),
-                    entry.clone(),
+                    "",
                     if active == index {
                         theme::Tone::Secondary
                     } else {
@@ -211,12 +387,50 @@ impl Workspace {
                     },
                     true,
                 )
+                .h(px(40.))
+                .px(px(9.))
+                .gap(px(8.))
                 .justify_start()
+                .child(
+                    div()
+                        .size(px(24.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(graphic),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_color(theme::rgb(theme::TEXT))
+                                .truncate()
+                                .child(entry.label().to_owned()),
+                        )
+                        .when_some(entry.description(), |el, description| {
+                            el.child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(theme::rgb(theme::TEXT_MUTED))
+                                    .truncate()
+                                    .child(description.to_owned()),
+                            )
+                        }),
+                )
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.pick_process(&value, window, cx)),
                 )
             })
             .collect::<Vec<_>>();
+        let entries: Vec<_> = entries
+            .into_iter()
+            .map(|entry| entry.name.clone())
+            .collect();
         Some(
             div()
                 .id("process-picker")
@@ -235,7 +449,7 @@ impl Workspace {
                     match event.keystroke.key.as_str() {
                         "escape" => {
                             let field = this.process_picker.target.clone();
-                            this.process_picker.close();
+                            this.process_picker.close(cx);
                             if let Some(field) = field {
                                 field.read(cx).focus_handle(cx).focus(window);
                             }

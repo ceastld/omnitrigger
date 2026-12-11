@@ -1513,7 +1513,7 @@ impl Workspace {
         self.preset_edit_id = None;
         self.preset_catalog_key = None;
         self.settings_section = None;
-        self.process_picker.close();
+        self.process_picker.close(cx);
         if page == Page::Settings {
             self.request_login_startup(None, cx);
         }

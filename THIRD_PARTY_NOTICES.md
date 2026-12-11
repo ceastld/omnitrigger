@@ -9,6 +9,7 @@
 | 依赖 | 用途 | 许可证声明 |
 | --- | --- | --- |
 | GPUI | Windows 桌面界面 | Apache-2.0 |
+| image | 界面显示本机进程图标，复用 GPUI 已锁定的 0.25.10 | MIT OR Apache-2.0 |
 | windows | Windows API 绑定 | MIT OR Apache-2.0 |
 | serde / serde_json | 本地配置序列化、JSON 文本处理 | MIT OR Apache-2.0 |
 | toml / toml_writer | 快速搜索的 TOML 校验与双向 JSON 转换，复用锁定的 1.1.8+spec-1.1.0 与 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 |

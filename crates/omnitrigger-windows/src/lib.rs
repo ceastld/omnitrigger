@@ -152,6 +152,10 @@ pub use data_root::{
 mod process_paths;
 #[cfg(windows)]
 pub use process_paths::{documents_dir, running_process_names, running_process_paths};
+#[cfg(windows)]
+mod process_icons;
+#[cfg(windows)]
+pub use process_icons::{running_process_icons, PROCESS_ICON_SIZE};
 
 #[cfg(windows)]
 mod window_pointing_handoff;
