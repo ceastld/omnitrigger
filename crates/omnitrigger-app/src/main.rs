@@ -4633,78 +4633,78 @@ impl Workspace {
             .trim()
             .to_string();
         let record_enabled = listener == Listener::Listening;
-        let record_label = if record_enabled {
-            "录制触发面板快捷键"
-        } else {
-            "触发面板快捷键"
-        };
-        let mut record_tooltip = format!("{record_label} · {panel_combo}");
+        let mut panel_tooltip = format!("触发面板快捷键 · {panel_combo}");
         if let Some(binding) = panel_binding {
             for condition in &binding.spec.conditions {
-                record_tooltip.push_str(" · ");
-                record_tooltip.push_str(&trigger_conditions::condition_label(condition));
+                panel_tooltip.push_str(" · ");
+                panel_tooltip.push_str(&trigger_conditions::condition_label(condition));
             }
         }
         let panel = div()
             .w_full()
             .min_w_0()
-            .h(px(32.))
             .flex()
             .items_center()
             .gap(px(2.))
             .child(
                 div()
                     .id("open-panel")
-                    .flex_none()
-                    .h_full()
+                    .flex_1()
+                    .min_w_0()
+                    .py(px(5.))
                     .pl(px(10.))
-                    .pr(px(8.))
+                    .pr(px(6.))
                     .rounded(px(7.))
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .text_size(px(12.5))
-                    .text_color(rgb(theme::TEXT_SOFT))
                     .child(icon(Icon::Bolt, 13., theme::TEXT_DIM))
-                    .child("触发面板")
-                    .when(self.recording, |el| el.opacity(0.5))
-                    .when(!self.recording, |el| {
-                        el.cursor_pointer()
-                            .hover(|s| s.bg(rgb(theme::SURFACE_HI)).text_color(rgb(theme::TEXT)))
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(cx)))
-                    }),
-            )
-            .child(
-                div()
-                    .id("record-panel-shortcut")
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(24.))
-                    .px(px(7.))
-                    .rounded(px(6.))
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(5.))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_right()
-                            .truncate()
-                            .font_family(theme::MONO_FONT)
-                            .text_size(px(10.5))
-                            .text_color(rgb(theme::TEXT_DIM))
-                            .child(panel_combo_short),
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(rgb(theme::TEXT_SOFT))
+                                    .child("触发面板"),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_family(theme::MONO_FONT)
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(theme::TEXT_DIM))
+                                    .child(panel_combo_short),
+                            ),
                     )
-                    .when(record_enabled, |el| {
-                        el.child(icon(Icon::Record, 11., theme::TEXT_FAINT))
-                            .cursor_pointer()
+                    .when(self.recording, |el| el.opacity(0.5))
+                    .when(!self.recording, |el| {
+                        el.cursor_pointer()
                             .hover(|s| s.bg(rgb(theme::SURFACE_HI)))
-                            .on_click(cx.listener(|this, _, _, cx| this.record_panel_shortcut(cx)))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(cx)))
                     })
-                    .tooltip(theme::text_tooltip(record_tooltip.into())),
-            );
+                    .tooltip(theme::text_tooltip(panel_tooltip.into())),
+            )
+            .when(record_enabled, |row| {
+                row.child(
+                    div()
+                        .id("record-panel-shortcut")
+                        .flex_none()
+                        .size(px(26.))
+                        .rounded(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(theme::SURFACE_HI)))
+                        .child(icon(Icon::Record, 12., theme::TEXT_FAINT))
+                        .on_click(cx.listener(|this, _, _, cx| this.record_panel_shortcut(cx)))
+                        .tooltip(theme::text_tooltip("录制触发面板快捷键".into())),
+                )
+            });
 
         let nav = |id: &'static str, page: Page, count: Option<usize>| {
             let active = self.page == page;
