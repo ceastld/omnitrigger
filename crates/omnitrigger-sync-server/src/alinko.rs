@@ -29,7 +29,7 @@ pub(super) struct Alinko {
 struct Flow {
     pair: Uuid,
     browser: String,
-    started: Instant,
+    expires: Instant,
     step: Step,
 }
 
@@ -59,7 +59,8 @@ impl Alinko {
     fn save(&self, flow: Flow) -> Result<String, Error> {
         let key = random()?;
         let mut pending = self.pending.lock().map_err(|_| Error::Unavailable)?;
-        pending.retain(|_, entry| entry.started.elapsed().as_secs() < PAIR_SECONDS);
+        let now = Instant::now();
+        pending.retain(|_, entry| entry.expires > now);
         if pending.len() >= MAX_FLOWS {
             return Err(Error::Busy);
         }
@@ -81,7 +82,7 @@ impl Alinko {
             .ok_or(Error::Expired)?;
         let mut pending = self.pending.lock().map_err(|_| Error::Unavailable)?;
         let flow = pending.get(state).ok_or(Error::Expired)?;
-        if flow.browser != browser || flow.started.elapsed() >= Duration::from_secs(PAIR_SECONDS) {
+        if flow.browser != browser || Instant::now() >= flow.expires {
             return Err(Error::Expired);
         }
         pending.remove(state).ok_or(Error::Expired)
@@ -98,7 +99,7 @@ pub(super) async fn start(
     let state = alinko.save(Flow {
         pair,
         browser: browser.clone(),
-        started: Instant::now(),
+        expires: Instant::now() + Duration::from_secs(PAIR_SECONDS),
         step: Step::Login {
             verifier: verifier.clone(),
             nonce: nonce.clone(),
@@ -233,12 +234,12 @@ mod tests {
             client: oidc::Client::load(br#"{"client_id":"id","client_secret":"test"}"#).unwrap(),
             pending: Mutex::default(),
         };
-        let login = |age| {
+        let login = |remaining| {
             provider
                 .save(Flow {
                     pair: Uuid::new_v4(),
                     browser: "this-browser".into(),
-                    started: Instant::now() - Duration::from_secs(age),
+                    expires: Instant::now() + Duration::from_secs(remaining),
                     step: Step::Login {
                         verifier: "pkce".into(),
                         nonce: "nonce".into(),
@@ -246,7 +247,7 @@ mod tests {
                 })
                 .unwrap()
         };
-        let state = login(0);
+        let state = login(PAIR_SECONDS);
         let mut headers = HeaderMap::new();
         headers.insert(
             header::COOKIE,
@@ -259,6 +260,6 @@ mod tests {
         );
         assert!(provider.take(&headers, &state).is_ok());
         assert!(provider.take(&headers, &state).is_err());
-        assert!(provider.take(&headers, &login(PAIR_SECONDS)).is_err());
+        assert!(provider.take(&headers, &login(0)).is_err());
     }
 }
