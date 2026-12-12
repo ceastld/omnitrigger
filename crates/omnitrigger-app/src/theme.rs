@@ -515,21 +515,41 @@ pub fn combo(caps: &[Cap], size: CapSize) -> Div {
     combo_toned(caps, size, CapTone::Normal)
 }
 
+pub fn combo_with_joined_separators(caps: &[Cap], size: CapSize) -> Div {
+    render_combo(caps, size, CapTone::Normal, true)
+}
+
 pub fn combo_toned(caps: &[Cap], size: CapSize, tone: CapTone) -> Div {
+    render_combo(caps, size, tone, false)
+}
+
+fn render_combo(caps: &[Cap], size: CapSize, tone: CapTone, join_separators: bool) -> Div {
     let gap = if size == CapSize::Large { 9. } else { 5. };
     let mut row = div().flex().flex_wrap().items_center().gap(px(gap));
     for (index, cap) in caps.iter().enumerate() {
-        if index > 0 {
-            row = row.child(plus(size, PLUS));
-        }
-        row = row.child(match &cap.title {
+        let element = match &cap.title {
             Some(title) => div()
                 .id(("cap-title", index))
                 .tooltip(text_tooltip(title.clone()))
                 .child(keycap(cap, size, tone))
                 .into_any_element(),
             None => keycap(cap, size, tone).into_any_element(),
-        });
+        };
+        row = if index == 0 {
+            row.child(element)
+        } else if join_separators {
+            row.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(gap))
+                    .child(plus(size, PLUS))
+                    .child(element),
+            )
+        } else {
+            row.child(plus(size, PLUS)).child(element)
+        };
     }
     row
 }

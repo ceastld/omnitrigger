@@ -5332,21 +5332,31 @@ impl Workspace {
                             .child(hit.time.clone()),
                     )
                     .child(div().w(px(48.)).flex_none().child(pill(tag, color)))
-                    .child(div().w(px(230.)).flex_none().overflow_hidden().child(
-                        if hit.caps.is_empty() {
-                            caption("界面测试")
-                        } else {
-                            combo(&hit.caps, CapSize::Small).flex_nowrap()
-                        },
-                    ))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_size(px(13.))
-                            .text_color(rgb(theme::TEXT_SOFT))
-                            .child(hit.message.clone()),
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_x(px(14.))
+                            .gap_y(px(6.))
+                            .child(div().flex_1().flex_basis(px(300.)).min_w_0().child(
+                                if hit.caps.is_empty() {
+                                    caption("界面测试")
+                                } else {
+                                    theme::combo_with_joined_separators(&hit.caps, CapSize::Small)
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex_basis(px(160.))
+                                    .min_w_0()
+                                    .text_size(px(13.))
+                                    .text_color(rgb(theme::TEXT_SOFT))
+                                    .child(hit.message.clone()),
+                            ),
                     ),
             );
         }
