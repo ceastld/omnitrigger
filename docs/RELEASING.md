@@ -1,6 +1,6 @@
 # 开源与发布检查
 
-目前只分发 Windows x64 开发预览版。日常 CI 与 `scripts/check.ps1` 共用格式、测试、Clippy、构建和示例配置检查，Linux CI 只验证核心，不生成发行包。独立的 Windows Release 工作流在版本标签推送后构建、打包并发布预览版；手动运行只生成 Actions 产物，不公开 Release。工作区 crate 均设 `publish = false`，没有发布到 crates.io。
+桌面端目前只分发 Windows x64 开发预览版。日常 CI 与 `scripts/check.ps1` 共用格式、测试、Clippy、构建和示例配置检查。Linux CI 验证核心和同步服务，推送到 `main` 时还会构建 Linux x64 同步服务。独立的 Windows Release 工作流在版本标签推送后构建、打包并发布预览版。手动运行只生成 Actions 产物，不公开 Release。工作区 crate 均设 `publish = false`，没有发布到 crates.io。
 
 ## 公开源码前
 
@@ -62,10 +62,11 @@ git diff --check
 - 同一标签已有 Release（含草稿）时停止，不覆盖原资产。失败后先检查原因与草稿，修复代码通常使用新版本和新标签；不要静默移动已公开标签。
 - Actions 不改变仓库可见性，不创建其他平台安装包，不修改账单或自动启用付费 runner。
 
-维护者确认版本和范围后执行，例如首版：
+面向用户的功能和修复完成后，默认递增补丁版本号并发布 Windows 预览版。先推送版本改动，等该提交的 CI 通过后，再为同一提交创建并推送标签。以下命令以首版为例。
 
 ```powershell
 git push origin main
+# 等待上一步对应的 CI 通过
 git tag -a v0.1.0 -m "release: 发布 Windows 预览版 0.1.0"
 git push origin v0.1.0
 ```
