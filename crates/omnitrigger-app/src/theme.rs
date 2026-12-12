@@ -1,4 +1,5 @@
-//! 界面配色与可复用组件；主界面采用低饱和纯色，阴影留给浮窗。
+//! 界面配色与可复用组件。中性蓝灰底配天蓝强调色，与应用图标的石板蓝一致；
+//! 主界面靠底色分层、少用描边，阴影留给浮窗和下拉。
 
 use std::cell::Cell;
 
@@ -13,49 +14,49 @@ use omnitrigger_core::{
 };
 use omnitrigger_windows::format_button;
 
-pub const SIDEBAR: u32 = 0x17191f;
-pub const BACKGROUND: u32 = 0x1c1e25;
-pub const INSPECTOR: u32 = 0x21242d;
-pub const ROW: u32 = 0x22252e;
-pub const SURFACE: u32 = 0x252832;
-pub const SURFACE_HI: u32 = 0x2c303b;
-pub const SELECTED: u32 = 0x2b3b3b;
-pub const DIVIDER: u32 = 0x2a2e38;
-pub const BORDER: u32 = 0x303540;
-pub const BORDER_MID: u32 = 0x3a414e;
-pub const BORDER_HI: u32 = 0x4b5566;
-pub const KEYCAP: u32 = 0x2d333f;
-pub const KEYCAP_EDGE: u32 = 0x464e5e;
-pub const KEYCAP_BASE: u32 = 0x20242c;
-pub const TEXT: u32 = 0xe8eaf0;
-pub const TEXT_SOFT: u32 = 0xcdd1da;
-pub const TEXT_MUTED: u32 = 0xa5abba;
-pub const TEXT_DIM: u32 = 0x9198a6;
-pub const TEXT_FAINT: u32 = 0x747d8e;
-pub const PLUS: u32 = 0x707888;
-pub const ICON: u32 = 0xa0a8b7;
+pub const SIDEBAR: u32 = 0x111317;
+pub const BACKGROUND: u32 = 0x16181d;
+pub const INSPECTOR: u32 = 0x1a1d23;
+pub const ROW: u32 = 0x1d2027;
+pub const SURFACE: u32 = 0x21252c;
+pub const SURFACE_HI: u32 = 0x292d36;
+pub const SELECTED: u32 = 0x1c2a3d;
+pub const DIVIDER: u32 = 0x23262d;
+pub const BORDER: u32 = 0x2a2e36;
+pub const BORDER_MID: u32 = 0x363b45;
+pub const BORDER_HI: u32 = 0x4a505c;
+pub const KEYCAP: u32 = 0x272b33;
+pub const KEYCAP_EDGE: u32 = 0x3d434e;
+pub const KEYCAP_BASE: u32 = 0x1b1e24;
+pub const TEXT: u32 = 0xeceef2;
+pub const TEXT_SOFT: u32 = 0xcbd0d8;
+pub const TEXT_MUTED: u32 = 0xa2a8b3;
+pub const TEXT_DIM: u32 = 0x8d939e;
+pub const TEXT_FAINT: u32 = 0x737985;
+pub const PLUS: u32 = 0x5f6570;
+pub const ICON: u32 = 0x9ca3ae;
 
-pub const ACCENT: u32 = 0x83c8b5;
-pub const ACCENT_2: u32 = 0x96b8da;
-pub const ON_ACCENT: u32 = 0x122922;
-pub const ACCENT_BG: u32 = 0x263c35;
-pub const ACCENT_LINE: u32 = 0x426257;
-pub const ACCENT_DEEP: u32 = 0x23372f;
-pub const VIOLET: u32 = 0xb0a6d2;
-pub const PINK: u32 = 0xd1a3bd;
+pub const ACCENT: u32 = 0x6ea8fe;
+pub const ACCENT_2: u32 = 0x5cc5bb;
+pub const ON_ACCENT: u32 = 0x0a1528;
+pub const ACCENT_BG: u32 = 0x1d2c43;
+pub const ACCENT_LINE: u32 = 0x355584;
+pub const ACCENT_DEEP: u32 = 0x172336;
+pub const VIOLET: u32 = 0xa99cf5;
+pub const PINK: u32 = 0xe993bb;
 
-pub const RECORD: u32 = 0xe3b977;
-pub const RECORD_TEXT: u32 = 0xffe5bf;
-pub const RECORD_BG: u32 = 0x18120a;
-pub const RECORD_LINE: u32 = 0x6b4d1f;
-pub const RECORD_CAP: u32 = 0x2d2210;
-pub const RECORD_DIM: u32 = 0x9c7c4c;
+pub const RECORD: u32 = 0xf0b45a;
+pub const RECORD_TEXT: u32 = 0xffe2b3;
+pub const RECORD_BG: u32 = 0x1c160c;
+pub const RECORD_LINE: u32 = 0x6d5126;
+pub const RECORD_CAP: u32 = 0x2e2513;
+pub const RECORD_DIM: u32 = 0xa5824c;
 
-pub const DANGER: u32 = 0xdc8994;
-pub const DANGER_TEXT: u32 = 0xffc8d3;
-pub const DANGER_BG: u32 = 0x1e0d13;
-pub const DANGER_LINE: u32 = 0x5c2233;
-pub const ON_DANGER: u32 = 0x2b0710;
+pub const DANGER: u32 = 0xf07a86;
+pub const DANGER_TEXT: u32 = 0xffc5cb;
+pub const DANGER_BG: u32 = 0x251419;
+pub const DANGER_LINE: u32 = 0x6b2b37;
+pub const ON_DANGER: u32 = 0x2a0a10;
 
 /// 语义色表，供设计预览导出；名称与常量一致。
 pub const TOKENS: &[(&str, u32)] = &[
@@ -134,62 +135,57 @@ pub fn resolve_color(color: u32) -> u32 {
 
 pub fn light_color(color: u32) -> u32 {
     match color {
-        SIDEBAR => 0xf0f2f5,
-        BACKGROUND => 0xf7f8fa,
+        SIDEBAR => 0xf1f3f6,
+        BACKGROUND => 0xf9fafb,
         INSPECTOR | ROW => 0xffffff,
-        SURFACE => 0xf2f4f7,
-        SURFACE_HI => 0xe8edf2,
-        SELECTED => 0xe3f1eb,
-        DIVIDER => 0xe0e5ea,
-        BORDER => 0xdbe1e8,
-        BORDER_MID => 0xc7d0db,
-        BORDER_HI => 0xaab7c7,
+        SURFACE => 0xf0f2f5,
+        SURFACE_HI => 0xe6e9ee,
+        SELECTED => 0xe7effc,
+        DIVIDER => 0xe5e8ec,
+        BORDER => 0xe0e3e9,
+        BORDER_MID => 0xcdd2da,
+        BORDER_HI => 0xb0b7c3,
         KEYCAP => 0xffffff,
-        KEYCAP_EDGE => 0xc5cdd7,
-        KEYCAP_BASE => 0xdfe4eb,
-        TEXT => 0x202632,
-        TEXT_SOFT => 0x354152,
-        TEXT_MUTED => 0x556274,
-        TEXT_DIM => 0x657285,
-        TEXT_FAINT => 0x758293,
-        PLUS => 0x7b8796,
-        ICON => 0x586779,
-        ACCENT => 0x0d755c,
-        ACCENT_2 => 0x2f649a,
+        KEYCAP_EDGE => 0xcbd0d8,
+        KEYCAP_BASE => 0xe3e6eb,
+        TEXT => 0x1a1e26,
+        TEXT_SOFT => 0x323845,
+        TEXT_MUTED => 0x545b68,
+        TEXT_DIM => 0x626977,
+        TEXT_FAINT => 0x6f7684,
+        PLUS => 0x939aa5,
+        ICON => 0x5a616e,
+        ACCENT => 0x2563d9,
+        ACCENT_2 => 0x0b7f78,
         ON_ACCENT | ON_DANGER => 0xffffff,
-        ACCENT_BG => 0xe2f1ea,
-        ACCENT_LINE => 0x9fc6b7,
-        ACCENT_DEEP => 0xd7eadf,
-        VIOLET => 0x7054a8,
-        PINK => 0x9c4f78,
-        RECORD => 0xa46916,
-        RECORD_TEXT => 0x7e4e0e,
-        RECORD_BG => 0xfff4df,
-        RECORD_LINE => 0xdab77b,
-        RECORD_CAP => 0xffedc7,
-        RECORD_DIM => 0x946821,
-        DANGER => 0xb54355,
-        DANGER_TEXT => 0x9c2d40,
-        DANGER_BG => 0xfff0f2,
-        DANGER_LINE => 0xe4b1bb,
+        ACCENT_BG => 0xe6eefc,
+        ACCENT_LINE => 0xa8c3f1,
+        ACCENT_DEEP => 0xd9e5fa,
+        VIOLET => 0x6a52c7,
+        PINK => 0xb3467a,
+        RECORD => 0xa8650a,
+        RECORD_TEXT => 0x774505,
+        RECORD_BG => 0xfff6e5,
+        RECORD_LINE => 0xe3c186,
+        RECORD_CAP => 0xffedcb,
+        RECORD_DIM => 0x956619,
+        DANGER => 0xc93a4c,
+        DANGER_TEXT => 0xa0293a,
+        DANGER_BG => 0xfdf0f2,
+        DANGER_LINE => 0xefbcc4,
         // 存量浮窗、编辑器和按钮使用的固定界面色，避免浅色界面残留深色块。
         0x06080d => 0xe5eaf0,
         0x080b12 => 0xedf1f6,
         0x0b0f17 => 0xf2f5f9,
         0x0c0e15 => 0xf1f4f8,
         0x0d121c => 0xf7f9fb,
-        0x12141c => 0xe5eaf1,
         0x121824 | 0x121826 => 0xedf1f6,
         0x131620 => 0xe8edf3,
         0x161923 => 0xecf0f5,
         0x171b28 | 0x1a2232 | 0x1a2233 => 0xffffff,
         0x1c2434 => 0xf6f8fb,
-        0x353b48 => 0xdce3eb,
-        0x6b7287 => 0x8a96a6,
         0x8a93a8 => 0x748194,
         0x8fa3c4 | 0x9fb2d6 => 0x61748f,
-        0x9bd6c5 => 0x0a654f,
-        0xe9a1aa => 0x9e3546,
         0xb5a0ff => 0x7959bc,
         0xffc36a => 0xa6690f,
         0x5df3bd => 0x148263,
@@ -210,6 +206,20 @@ pub fn hsla(color: u32, alpha: f32) -> Hsla {
     let mut value: Hsla = rgb(color).into();
     value.a = alpha;
     value
+}
+
+/// 在当前主题下把 `color` 向 `toward` 混合 `amount`，用于悬停和按下态。
+pub fn shade(color: u32, toward: u32, amount: f32) -> Rgba {
+    gpui::rgb(mix(resolve_color(toward), resolve_color(color), amount))
+}
+
+/// 实心色块的悬停色：深色主题提亮，浅色主题压暗。
+pub fn hover_fill(color: u32) -> Rgba {
+    if is_dark() {
+        shade(color, 0xffffff, 0.12)
+    } else {
+        shade(color, 0x000000, 0.1)
+    }
 }
 
 /// 按 `amount`（0–1）把 `color` 混入 `base`，得到不透明的 RGB 色值。
@@ -249,13 +259,32 @@ pub fn glow(color: u32, alpha: f32, blur: f32) -> Vec<BoxShadow> {
     }]
 }
 
-/// 悬浮卡片的投影。
+/// 悬浮卡片的投影；浅色背景上同样的不透明度显得过重，按比例减淡。
 pub fn lift(alpha: f32) -> Vec<BoxShadow> {
+    let alpha = if is_dark() { alpha } else { alpha * 0.4 };
+    vec![
+        BoxShadow {
+            color: hsla(0x000000, alpha),
+            offset: point(px(0.), px(12.)),
+            blur_radius: px(32.),
+            spread_radius: px(-6.),
+        },
+        BoxShadow {
+            color: hsla(0x000000, alpha * 0.5),
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(3.),
+            spread_radius: px(0.),
+        },
+    ]
+}
+
+/// 浮在同色底上的控件（分段选中项、键帽）用的细投影。
+pub fn raise() -> Vec<BoxShadow> {
     vec![BoxShadow {
-        color: hsla(0x000000, alpha),
-        offset: point(px(0.), px(12.)),
-        blur_radius: px(32.),
-        spread_radius: px(-6.),
+        color: hsla(0x000000, if is_dark() { 0.35 } else { 0.08 }),
+        offset: point(px(0.), px(1.)),
+        blur_radius: px(2.),
+        spread_radius: px(0.),
     }]
 }
 
@@ -385,9 +414,9 @@ impl CapSize {
     /// (面高, 底边, 圆角, 水平内边距, 字号, 图标)
     fn metrics(self) -> (f32, f32, f32, f32, f32, f32) {
         match self {
-            Self::Small => (18., 0., 4., 6., 10.5, 10.),
-            Self::Medium => (24., 0., 5., 8., 12., 12.),
-            Self::Large => (34., 0., 6., 12., 14., 15.),
+            Self::Small => (19., 1., 5., 6., 10.5, 10.),
+            Self::Medium => (25., 1., 6., 8., 12., 12.),
+            Self::Large => (36., 2., 8., 13., 14., 15.),
         }
     }
 }
@@ -408,10 +437,11 @@ pub fn keycap(cap: &Cap, size: CapSize, tone: CapTone) -> Div {
         CapTone::Held => (RECORD_CAP, RECORD_LINE, RECORD_TEXT),
         CapTone::Lit => (ACCENT_BG, ACCENT_LINE, TEXT),
     };
+    // 底边加厚一档，像实体键帽的侧面。
     div()
         .flex_none()
         .rounded(px(radius))
-        .bg(rgb(face))
+        .bg(rgb(line))
         .pb(px(edge))
         .child(
             div()
@@ -510,12 +540,12 @@ pub struct TextTooltip(SharedString);
 impl Render for TextTooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
-            .px(px(8.))
+            .px(px(9.))
             .py(px(5.))
-            .rounded(px(6.))
+            .rounded(px(7.))
             .bg(rgb(SURFACE_HI))
             .border_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgb(BORDER_MID))
             .shadow(lift(0.3))
             .text_size(px(12.))
             .text_color(rgb(TEXT))
@@ -536,7 +566,7 @@ pub enum Tone {
     DangerSolid,
 }
 
-/// 36px 高的标准按钮；`enabled` 为 false 时降低不透明度且不响应悬停。
+/// 34px 高的标准按钮；`enabled` 为 false 时降低不透明度且不响应悬停。
 pub fn button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -565,7 +595,7 @@ pub fn glyph_button(
     enabled: bool,
 ) -> Stateful<Div> {
     button_base(id, Some(glyph), tone, enabled)
-        .w(px(36.))
+        .w(px(34.))
         .px(px(0.))
 }
 
@@ -590,70 +620,76 @@ fn button_base(
     let el = div()
         .id(id)
         .flex_none()
-        .h(px(36.))
-        .px(px(15.))
-        .rounded(px(6.))
+        .h(px(34.))
+        .px(px(14.))
+        .rounded(px(8.))
         .flex()
         .items_center()
         .justify_center()
         .gap(px(7.))
         .text_size(px(13.))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(fg))
         .whitespace_nowrap()
         .when(matches!(tone, Tone::Primary | Tone::DangerSolid), |el| {
             el.font_weight(FontWeight::SEMIBOLD)
         })
-        .when(!enabled, |el| el.opacity(0.4))
+        .when(!enabled, |el| el.opacity(0.45))
         .when(enabled, |el| el.cursor_pointer())
         .when_some(glyph, |el, glyph| el.child(icon(glyph, 14., fg)));
     match tone {
         Tone::Primary => el
             .bg(rgb(ACCENT))
-            .when(enabled, |el| el.hover(|style| style.bg(rgb(0x9bd6c5)))),
+            .shadow(raise())
+            .when(enabled, |el| el.hover(|style| style.bg(hover_fill(ACCENT)))),
         Tone::Secondary => el
-            .bg(rgb(SURFACE_HI))
+            .bg(rgb(SURFACE))
             .border_1()
-            .border_color(rgb(BORDER_MID))
+            .border_color(rgb(BORDER))
             .when(enabled, |el| {
-                el.hover(|style| style.bg(rgb(0x353b48)).border_color(rgb(BORDER_HI)))
+                el.hover(|style| style.bg(rgb(SURFACE_HI)).border_color(rgb(BORDER_MID)))
             }),
         Tone::Ghost => el.when(enabled, |el| {
-            el.hover(|style| style.bg(rgb(SURFACE_HI)).text_color(rgb(TEXT)))
+            el.hover(|style| style.bg(rgb(SURFACE)).text_color(rgb(TEXT)))
         }),
         Tone::Danger => el.when(enabled, |el| el.hover(|style| style.bg(rgb(DANGER_BG)))),
         Tone::DangerSolid => el
             .bg(rgb(DANGER))
-            .when(enabled, |el| el.hover(|style| style.bg(rgb(0xe9a1aa)))),
+            .shadow(raise())
+            .when(enabled, |el| el.hover(|style| style.bg(hover_fill(DANGER)))),
     }
 }
 
 pub fn small(el: Stateful<Div>) -> Stateful<Div> {
-    el.h(px(30.)).px(px(11.)).text_size(px(12.)).rounded(px(6.))
+    el.h(px(28.)).px(px(10.)).text_size(px(12.)).rounded(px(7.))
 }
 
 pub fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
-        .w(px(40.))
-        .h(px(22.))
-        .rounded(px(11.))
+        .w(px(36.))
+        .h(px(20.))
+        .rounded(px(10.))
         .cursor_pointer()
         .relative()
-        .when(on, |el| el.bg(rgb(ACCENT)))
-        .when(!on, |el| {
-            el.bg(rgb(SURFACE_HI))
-                .border_1()
-                .border_color(rgb(BORDER_MID))
+        .bg(rgb(if on { ACCENT } else { BORDER_MID }))
+        .hover(move |style| {
+            style.bg(if on {
+                hover_fill(ACCENT)
+            } else {
+                rgb(BORDER_HI)
+            })
         })
         .child(
             div()
                 .absolute()
-                .top(px(if on { 3. } else { 2. }))
-                .left(px(if on { 21. } else { 2. }))
+                .top(px(2.))
+                .left(px(if on { 18. } else { 2. }))
                 .size(px(16.))
                 .rounded(px(8.))
-                .bg(rgb(if on { 0xffffff } else { 0x6b7287 })),
+                .bg(rgb(0xffffff))
+                .shadow(raise()),
         )
 }
 
@@ -670,8 +706,8 @@ pub fn icon_tile(glyph: Icon, color: u32, size: f32) -> Div {
     div()
         .flex_none()
         .size(px(size))
-        .rounded(px(size * 0.2))
-        .bg(hsla(color, 0.1))
+        .rounded(px(size * 0.28))
+        .bg(hsla(color, if is_dark() { 0.14 } else { 0.1 }))
         .flex()
         .items_center()
         .justify_center()
@@ -693,8 +729,8 @@ fn pill_base(color: u32) -> Div {
         .flex_none()
         .h(px(22.))
         .px(px(9.))
-        .rounded(px(6.))
-        .bg(hsla(color, 0.1))
+        .rounded(px(11.))
+        .bg(hsla(color, if is_dark() { 0.14 } else { 0.1 }))
         .flex()
         .items_center()
         .gap(px(6.))
@@ -709,11 +745,9 @@ pub fn segments() -> Div {
     div()
         .flex()
         .p(px(3.))
-        .gap(px(3.))
-        .rounded(px(11.))
-        .bg(rgb(SIDEBAR))
-        .border_1()
-        .border_color(rgb(BORDER))
+        .gap(px(2.))
+        .rounded(px(9.))
+        .bg(rgb(SURFACE))
 }
 
 pub fn segment(
@@ -723,9 +757,9 @@ pub fn segment(
 ) -> Stateful<Div> {
     div()
         .id(id)
-        .h(px(30.))
+        .h(px(28.))
         .px(px(12.))
-        .rounded(px(8.))
+        .rounded(px(6.))
         .flex()
         .items_center()
         .justify_center()
@@ -733,30 +767,39 @@ pub fn segment(
         .whitespace_nowrap()
         .cursor_pointer()
         .when(active, |el| {
-            el.bg(rgb(SURFACE_HI))
-                .border_1()
-                .border_color(rgb(BORDER_HI))
+            el.bg(rgb(if is_dark() { SURFACE_HI } else { INSPECTOR }))
+                .shadow(raise())
                 .text_color(rgb(TEXT))
                 .font_weight(FontWeight::SEMIBOLD)
         })
         .when(!active, |el| {
             el.text_color(rgb(TEXT_DIM))
-                .hover(|style| style.text_color(rgb(TEXT_SOFT)).bg(rgb(0x12141c)))
+                .hover(|style| style.text_color(rgb(TEXT)))
         })
         .child(label.into())
 }
 
+/// 应用图标：石板蓝底配米白标志，与程序图标一致，不随主题变色。
 pub fn logo(size: f32) -> Div {
     div()
         .flex_none()
         .size(px(size))
-        .rounded(px(size * 0.3))
-        .bg(rgb(ACCENT_BG))
+        .rounded(px(size * 0.24))
+        .bg(gpui::rgb(LOGO_BG))
         .flex()
         .items_center()
         .justify_center()
-        .child(icon(Icon::Logo, size * 0.66, ACCENT))
+        .child(
+            svg()
+                .path(Icon::Logo.path())
+                .size(px(size * 0.62))
+                .flex_none()
+                .text_color(gpui::rgb(LOGO_MARK)),
+        )
 }
+
+const LOGO_BG: u32 = 0x334f68;
+const LOGO_MARK: u32 = 0xfff3de;
 
 #[cfg(test)]
 mod tests {
@@ -766,8 +809,8 @@ mod tests {
     fn effective_mode_resolves_both_gpui_and_native_colors() {
         let previous = is_dark();
         apply(Mode::Light, WindowAppearance::Dark);
-        assert_eq!(resolve_color(BACKGROUND), 0xf7f8fa);
-        assert_eq!(rgb(BACKGROUND), gpui::rgb(0xf7f8fa));
+        assert_eq!(resolve_color(BACKGROUND), 0xf9fafb);
+        assert_eq!(rgb(BACKGROUND), gpui::rgb(0xf9fafb));
         let translucent = hsla(BACKGROUND, 0.4);
         assert_eq!(translucent.a, 0.4);
         apply(Mode::Dark, WindowAppearance::Light);
