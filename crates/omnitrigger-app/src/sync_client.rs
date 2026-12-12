@@ -30,7 +30,14 @@ pub(super) struct Pairing {
     api: Api,
     token: String,
     pub url: url::Url,
+    pub pin: Option<String>,
     expires: Instant,
+}
+
+impl Pairing {
+    pub fn cancel(&self) {
+        let _ = self.api.revoke(&self.token);
+    }
 }
 
 #[derive(Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,11 +211,12 @@ pub(super) fn current(config: &Path) -> Result<Option<Link>, String> {
 
 pub(super) fn begin(endpoint: &str) -> Result<Pairing, Error> {
     let api = Api::new(endpoint)?;
-    let (token, url) = api.pair()?;
+    let (token, url, pin) = api.pair()?;
     Ok(Pairing {
         api,
         url,
         token,
+        pin,
         expires: Instant::now() + Duration::from_secs(PAIR_SECONDS),
     })
 }

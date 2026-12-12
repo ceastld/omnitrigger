@@ -22,6 +22,7 @@ const MAX_ACTIVE_PAIRS: u32 = 512;
 pub enum Error {
     Invalid,
     Unauthorized,
+    WrongPin,
     Expired,
     Busy,
     Taken,
@@ -63,6 +64,11 @@ impl Store {
                  token_hash TEXT UNIQUE NOT NULL,
                  expires INTEGER NOT NULL,
                  attempts INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE IF NOT EXISTS alinko_identities (
+                 subject TEXT PRIMARY KEY NOT NULL,
+                 account_id TEXT UNIQUE NOT NULL REFERENCES accounts(id),
+                 display_name TEXT NOT NULL
              );
              CREATE TABLE IF NOT EXISTS sessions (
                  token_hash TEXT PRIMARY KEY NOT NULL,
@@ -192,14 +198,64 @@ impl Store {
         } else {
             existing.ok_or(Error::Unauthorized)?.0
         };
-        tx.execute(
-            "INSERT INTO sessions (token_hash, account_id, expires) VALUES (?1, ?2, ?3)",
-            params![hash, account_id, now + SESSION_SECONDS],
-        )?;
-        tx.execute("DELETE FROM pairs WHERE code = ?1", [code.to_string()])?;
         tx.execute("DELETE FROM login_rate WHERE name = ?1", [&name])?;
-        tx.commit()?;
-        Ok(())
+        issue_session(tx, code, &hash, &account_id, now)
+    }
+
+    pub fn approve_alinko(
+        &self,
+        code: Uuid,
+        subject: &str,
+        display_name: &str,
+        pin: &str,
+    ) -> Result<(), Error> {
+        let now = now()?;
+        let mut connection = self.connection()?;
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let hash = pair_hash(&tx, code, now)?;
+        if tx.execute(
+            "UPDATE pairs SET attempts = attempts + 1 WHERE code = ?1 AND attempts < ?2",
+            params![code.to_string(), MAX_ATTEMPTS],
+        )? == 0
+        {
+            return Err(Error::Busy);
+        }
+        if pin != omnitrigger_sync::pairing_pin(&hash) {
+            tx.commit()?;
+            return Err(Error::WrongPin);
+        }
+        // 只按固定发行方的 sub 查找。账号显示名可变，也可能与本地密码账号重名。
+        let existing: Option<String> = tx
+            .query_row(
+                "SELECT account_id FROM alinko_identities WHERE subject = ?1",
+                [subject],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let id = if let Some(id) = existing {
+            tx.execute(
+                "UPDATE alinko_identities SET display_name = ?1 WHERE subject = ?2",
+                params![display_name, subject],
+            )?;
+            id
+        } else {
+            let id = Uuid::new_v4().to_string();
+            // @ 不属于本地账号名字符集，密码登录也无法选中该行。
+            tx.execute(
+                "INSERT INTO accounts (id, name, password, workspace) VALUES (?1, ?2, '', ?3)",
+                params![
+                    id,
+                    format!("@{id}"),
+                    serde_json::to_string(&WorkspaceData::default())?
+                ],
+            )?;
+            tx.execute(
+                "INSERT INTO alinko_identities (subject, account_id, display_name) VALUES (?1, ?2, ?3)",
+                params![subject, id, display_name],
+            )?;
+            id
+        };
+        issue_session(tx, code, &hash, &id, now)
     }
 
     /// 先登记认证尝试，再在数据库锁之外做口令哈希。
@@ -246,8 +302,11 @@ impl Store {
     }
 
     pub fn revoke(&self, hash: &str) -> Result<(), Error> {
-        self.connection()?
-            .execute("DELETE FROM sessions WHERE token_hash = ?1", [hash])?;
+        let mut connection = self.connection()?;
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("DELETE FROM sessions WHERE token_hash = ?1", [hash])?;
+        tx.execute("DELETE FROM pairs WHERE token_hash = ?1", [hash])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -290,6 +349,22 @@ impl Store {
     }
 }
 
+fn issue_session(
+    tx: rusqlite::Transaction<'_>,
+    code: Uuid,
+    hash: &str,
+    account_id: &str,
+    now: u64,
+) -> Result<(), Error> {
+    tx.execute(
+        "INSERT INTO sessions (token_hash, account_id, expires) VALUES (?1, ?2, ?3)",
+        params![hash, account_id, now + SESSION_SECONDS],
+    )?;
+    tx.execute("DELETE FROM pairs WHERE code = ?1", [code.to_string()])?;
+    tx.commit()?;
+    Ok(())
+}
+
 fn now() -> Result<u64, Error> {
     Ok(SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -330,7 +405,9 @@ fn pair_hash(connection: &Connection, code: Uuid, now: u64) -> Result<String, Er
 fn account(connection: &Connection, hash: &str, now: u64) -> Result<Account, Error> {
     let (id, name): (String, String) = connection
         .query_row(
-            "SELECT a.id, a.name FROM accounts a JOIN sessions s ON a.id = s.account_id
+            "SELECT a.id, COALESCE(i.display_name, a.name)
+             FROM accounts a JOIN sessions s ON a.id = s.account_id
+             LEFT JOIN alinko_identities i ON a.id = i.account_id
              WHERE s.token_hash = ?1 AND s.expires > ?2",
             params![hash, now],
             |row| Ok((row.get(0)?, row.get(1)?)),
@@ -368,6 +445,71 @@ mod tests {
             .unwrap();
         assert_eq!(store.check_pair(code), Err(Error::Expired));
         hash
+    }
+
+    #[test]
+    fn alinko_subject_survives_rename_and_isolates_namesakes() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let password_account = register(&store, 1, "alex");
+        let connect = |n, sub, name| {
+            let hash = token_hash(&URL_SAFE_NO_PAD.encode([n; 32])).unwrap();
+            let code = store.create_pair(&hash).unwrap().code;
+            let pin = omnitrigger_sync::pairing_pin(&hash);
+            assert_eq!(
+                store.approve_alinko(code, sub, name, "wrong"),
+                Err(Error::WrongPin)
+            );
+            assert_eq!(store.workspace(&hash), Err(Error::Unauthorized));
+            store.approve_alinko(code, sub, name, &pin).unwrap();
+            assert_eq!(
+                store.approve_alinko(code, sub, name, &pin),
+                Err(Error::Expired)
+            );
+            hash
+        };
+        let first = connect(2, "sub1", "alex");
+        let data = WorkspaceData {
+            theme: Some(Theme::Dark),
+            ..Default::default()
+        };
+        store
+            .commit(
+                &first,
+                Commit {
+                    base_revision: 0,
+                    data: data.clone(),
+                },
+            )
+            .unwrap();
+        let second = connect(3, "sub1", "更名");
+        assert_eq!(store.account(&first).unwrap().name, "更名");
+        assert_eq!(store.workspace(&second).unwrap().data, data);
+        for other in [password_account, connect(4, "sub2", "alex")] {
+            assert_eq!(store.workspace(&other).unwrap().revision, 0);
+        }
+        store.revoke(&first).unwrap();
+        assert_eq!(store.workspace(&first), Err(Error::Unauthorized));
+        assert!(store.workspace(&second).is_ok());
+    }
+
+    #[test]
+    fn pin_attempts_are_bounded_across_logins_and_cancellation_invalidates_pair() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let hash = "a".repeat(64);
+        let code = store.create_pair(&hash).unwrap().code;
+        for _ in 0..MAX_ATTEMPTS {
+            assert_eq!(
+                store.approve_alinko(code, "s", "n", "wrong"),
+                Err(Error::WrongPin)
+            );
+        }
+        let pin = omnitrigger_sync::pairing_pin(&hash);
+        assert_eq!(store.approve_alinko(code, "s", "n", &pin), Err(Error::Busy));
+        store.revoke(&hash).unwrap();
+        assert_eq!(
+            store.approve_alinko(code, "s", "n", &pin),
+            Err(Error::Expired)
+        );
     }
 
     #[test]

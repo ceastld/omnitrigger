@@ -22,13 +22,14 @@
 | base64 | 快速搜索的 Base64 与 Base64URL 文本编解码，复用锁定的 0.22.1 | MIT OR Apache-2.0 |
 | num-bigint / num-rational | 快速搜索的精确分数运算，复用锁定的 0.4.8 和 0.4.2 | MIT OR Apache-2.0 |
 | svgtypes | 快速搜索的 CSS 颜色名解析，复用锁定的 0.15.3 | Apache-2.0 OR MIT |
-| url | 快速搜索的 URL 组成解析，复用锁定的 2.5.8 | MIT OR Apache-2.0 |
+| url | 快速搜索的 URL 组成解析和账号授权地址构造，复用锁定的 2.5.8 | MIT OR Apache-2.0 |
 | regex | 快速搜索的正则筛行，复用锁定的 1.13.1 | MIT OR Apache-2.0 |
 | raw-window-handle | 原生窗口句柄 | MIT OR Apache-2.0 OR Zlib |
 | embed-resource | 构建时嵌入 Windows 图标资源 | MIT |
 | omnitrigger-browser | 固定 Git 修订的浏览器 RPC 客户端 | MIT |
 | tokio | 浏览器连接的后台异步运行时 | MIT |
-| ureq / ureq-proto | 桌面账号与同步客户端的 HTTPS 请求与 HTTP 解析 | MIT OR Apache-2.0 |
+| ureq / ureq-proto | 桌面同步客户端和服务端 Alinko 登录的 HTTPS 请求与 HTTP 解析 | MIT OR Apache-2.0 |
+| ring | 同步服务校验 Alinko 身份令牌的 RSA 签名，复用锁定的 0.17.14 | Apache-2.0 AND ISC |
 | webpki-roots | 同步客户端使用的公开根证书集合 | CDLA-Permissive-2.0 |
 | axum | 独立同步服务的 HTTP 路由与登录表单 | MIT |
 | rusqlite | 同步服务的 SQLite 账号与工作区存储 | MIT |

@@ -10,5 +10,6 @@ publish.workspace = true
 
 [dependencies]
 serde = { version = "=1.0.229", features = ["derive"] }
+sha2 = "=0.10.9"
 omnitrigger-core = { path = "../omnitrigger-core" }
 uuid = { version = "=1.28.0", features = ["serde"] }

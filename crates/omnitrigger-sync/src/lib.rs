@@ -10,6 +10,15 @@ pub const MAX_TRIGGERS: usize = 512;
 pub const MAX_EXCLUSIONS: usize = 256;
 pub const MAX_MESSAGE_BYTES: usize = 1024;
 pub const PAIR_SECONDS: u64 = 600;
+pub const ALINKO_ENDPOINT: &str = "https://account.alinko.cc/omnitrigger/";
+
+/// 设备与服务端各自计算，浏览器地址里没有配对码。
+pub fn pairing_pin(token_hash: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(token_hash.as_bytes());
+    let number = u32::from_be_bytes(hash[..4].try_into().unwrap());
+    format!("{:06}", number % 1_000_000)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

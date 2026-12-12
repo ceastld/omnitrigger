@@ -1,3 +1,4 @@
+mod alinko;
 mod store;
 
 use axum::{
@@ -17,6 +18,7 @@ use uuid::Uuid;
 #[derive(Clone)]
 struct Service {
     store: Arc<Store>,
+    alinko: Option<Arc<alinko::Alinko>>,
     allow_registration: bool,
     login_workers: Arc<Semaphore>,
 }
@@ -26,8 +28,9 @@ impl IntoResponse for Error {
         let (status, text) = match self {
             Self::Invalid => (StatusCode::BAD_REQUEST, "请求内容无效。"),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "登录信息无效或会话已到期。"),
+            Self::WrongPin => (StatusCode::BAD_REQUEST, "配对码不正确。"),
             Self::Expired => (StatusCode::GONE, "配对请求已到期或已使用。"),
-            Self::Busy => (StatusCode::TOO_MANY_REQUESTS, "请求过多，请稍后重试。"),
+            Self::Busy => (StatusCode::TOO_MANY_REQUESTS, "请求过多，请稍后重新连接。"),
             Self::Taken => (StatusCode::CONFLICT, "账号名已存在。"),
             Self::Unavailable => (StatusCode::INTERNAL_SERVER_ERROR, "同步服务暂不可用。"),
         };
@@ -36,9 +39,16 @@ impl IntoResponse for Error {
 }
 
 fn router(service: Service) -> Router {
-    Router::new()
+    let login = if service.alinko.is_some() {
+        Router::new()
+            .route("/pair/{code}", get(alinko::start))
+            .route("/callback", get(alinko::callback))
+            .route("/approve", post(alinko::approve))
+    } else {
+        Router::new().route("/pair/{code}", get(pair_page).post(approve_pair))
+    };
+    login
         .route("/v1/pair", post(create_pair))
-        .route("/pair/{code}", get(pair_page).post(approve_pair))
         .route("/v1/session", get(current_account).delete(sign_out))
         .route("/v1/workspace", get(workspace).put(commit_workspace))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
@@ -233,6 +243,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let service = Service {
         store: Arc::new(Store::open(&path)?),
+        alinko: alinko::Alinko::configured()?.map(Arc::new),
         login_workers: Arc::new(Semaphore::new(4)),
         allow_registration: std::env::var_os("OMNITRIGGER_SYNC_REGISTRATION")
             .is_some_and(|value| value == "1"),

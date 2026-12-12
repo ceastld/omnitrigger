@@ -3284,6 +3284,7 @@ version = "0.3.4"
 dependencies = [
  "omnitrigger-core",
  "serde",
+ "sha2 0.10.9",
  "uuid",
 ]
 
@@ -3296,11 +3297,14 @@ dependencies = [
  "base64",
  "getrandom 0.3.4",
  "omnitrigger-sync",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tokio",
+ "ureq",
+ "url",
  "uuid",
 ]
 

@@ -1,5 +1,7 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use omnitrigger_sync::{Account, Commit, PairRequest, PairTicket, Snapshot, MAX_BODY_BYTES};
+use omnitrigger_sync::{
+    Account, Commit, PairRequest, PairTicket, Snapshot, ALINKO_ENDPOINT, MAX_BODY_BYTES,
+};
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
@@ -56,7 +58,7 @@ impl Api {
             || origin.password().is_some()
             || origin.query().is_some()
             || origin.fragment().is_some()
-            || origin.path() != "/"
+            || (origin.path() != "/" && origin.as_str() != ALINKO_ENDPOINT)
         {
             return Err(Error::InvalidEndpoint);
         }
@@ -79,10 +81,11 @@ impl Api {
         self.origin.join(segment).expect("relative API endpoint")
     }
 
-    pub(super) fn pair(&self) -> Result<(String, Url), Error> {
+    pub(super) fn pair(&self) -> Result<(String, Url, Option<String>), Error> {
         let mut token = [0_u8; 32];
         getrandom::fill(&mut token).map_err(|_| Error::Unavailable)?;
         let hash = format!("{:x}", Sha256::digest(token));
+        let pin = (self.origin() == ALINKO_ENDPOINT).then(|| omnitrigger_sync::pairing_pin(&hash));
         let response = self
             .client
             .post(self.endpoint("v1/pair").as_str())
@@ -95,6 +98,7 @@ impl Api {
         Ok((
             URL_SAFE_NO_PAD.encode(token),
             self.endpoint(&format!("pair/{}", ticket.code)),
+            pin,
         ))
     }
 
@@ -180,4 +184,30 @@ fn decode<T: DeserializeOwned>(mut response: Response<Body>) -> Result<T, Error>
         .limit(MAX_BODY_BYTES as u64)
         .read_json()
         .map_err(|_| Error::InvalidResponse)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alinko_keeps_its_prefix_and_custom_origins_stay_restricted() {
+        let api = Api::new(ALINKO_ENDPOINT).unwrap();
+        for path in ["v1/pair", "pair/123", "v1/session", "v1/workspace"] {
+            assert_eq!(
+                api.endpoint(path).as_str(),
+                format!("{ALINKO_ENDPOINT}{path}")
+            );
+        }
+        assert!(Api::new("https://sync.example.com").is_ok());
+        assert!(Api::new("http://127.0.0.1:8787").is_ok());
+        for url in [
+            "https://other.example/omnitrigger/",
+            "http://account.alinko.cc/omnitrigger/",
+            "https://account.alinko.cc/omnitrigger/?redirect=other",
+            "https://account.alinko.cc@other.example/omnitrigger/",
+        ] {
+            assert!(matches!(Api::new(url), Err(Error::InvalidEndpoint)));
+        }
+    }
 }

@@ -7,7 +7,7 @@ use crate::{
     Workspace,
 };
 use gpui::{div, prelude::*, px, Context, Div, Entity, FontWeight};
-use omnitrigger_sync::ConflictChoice;
+use omnitrigger_sync::{ConflictChoice, ALINKO_ENDPOINT};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -18,6 +18,7 @@ const SYNC_FREQUENCY: Duration = Duration::from_secs(30);
 
 pub(super) struct AccountSyncUi {
     endpoint: Entity<MessageInput>,
+    custom: bool,
     link: Option<Link>,
     pairing: Option<Arc<Pairing>>,
     review: Option<Review>,
@@ -33,16 +34,20 @@ impl AccountSyncUi {
             Ok(link) => (link, None),
             Err(message) => (None, Some((message, true))),
         };
+        let custom = link
+            .as_ref()
+            .is_some_and(|link| link.endpoint != ALINKO_ENDPOINT);
         let endpoint = cx.new(|cx| {
             let mut input = MessageInput::new(cx).with_character_limit(2048);
             input.set_placeholder("https://sync.example.com");
-            if let Some(link) = &link {
+            if let Some(link) = link.as_ref().filter(|_| custom) {
                 input.set_text(link.endpoint.clone(), cx);
             }
             input
         });
         Self {
             endpoint,
+            custom,
             link,
             pairing: None,
             review: None,
@@ -98,7 +103,11 @@ impl Workspace {
         let Some(state) = self.account_sync.as_ref() else {
             return;
         };
-        let endpoint = state.endpoint.read(cx).text();
+        let endpoint = if state.custom {
+            state.endpoint.read(cx).text()
+        } else {
+            ALINKO_ENDPOINT.to_owned()
+        };
         self.account_task(
             cx,
             move || {
@@ -227,6 +236,7 @@ impl Workspace {
                     match result {
                         Ok(Some(link)) => {
                             state.pairing = None;
+                            state.custom = link.endpoint != ALINKO_ENDPOINT;
                             state.link = Some(link);
                             state.status = None;
                             state.next = Instant::now();
@@ -356,102 +366,146 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, _, cx| this.change_account_sync(true, cx))),
                 )
             };
-            body.child(div().text_size(px(13.)).child(link.account.name.clone()))
-                .child(
-                    controls.child(
-                        theme::button("account-logout", "退出账号", Tone::Ghost, available)
-                            .on_click(cx.listener(|this, _, _, cx| this.disconnect_account(cx))),
-                    ),
-                )
-                .when_some(state.review.as_ref(), |el, review| {
-                    el.child(caption(format!(
-                        "本机与云端有 {} 处冲突。请选择冲突项采用哪一端的值。",
-                        review.conflicts.len(),
-                    )))
-                    .children(review.details().map(caption))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(8.))
-                            .child(
-                                theme::button(
-                                    "sync-keep-local",
-                                    "保留本机",
-                                    Tone::Secondary,
-                                    can_sync,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.sync_account(Some(ConflictChoice::Local), cx)
-                                    },
-                                )),
-                            )
-                            .child(
-                                theme::button(
-                                    "sync-use-cloud",
-                                    "使用云端",
-                                    Tone::Secondary,
-                                    can_sync,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.sync_account(Some(ConflictChoice::Remote), cx)
-                                    },
-                                )),
-                            )
-                            .child(
-                                theme::button("sync-review", "重新检查", Tone::Ghost, can_sync)
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.sync_account(None, cx)),
-                                    ),
-                            ),
-                    )
-                })
-                .when(link.enabled && available && !can_sync, |el| {
-                    el.child(caption("完成当前录制或保存编辑后即可同步。"))
-                })
-        } else if state.pairing.is_some() {
-            body.child(caption("请在浏览器中登录或注册，然后返回这里。"))
+            let provider = if link.endpoint == ALINKO_ENDPOINT {
+                "Alinko"
+            } else {
+                &link.endpoint
+            };
+            body.child(
+                div()
+                    .text_size(px(13.))
+                    .child(format!("{provider} · {}", link.account.name)),
+            )
+            .child(
+                controls.child(
+                    theme::button("account-logout", "退出账号", Tone::Ghost, available)
+                        .on_click(cx.listener(|this, _, _, cx| this.disconnect_account(cx))),
+                ),
+            )
+            .when_some(state.review.as_ref(), |el, review| {
+                el.child(caption(format!(
+                    "本机与云端有 {} 处冲突。请选择冲突项采用哪一端的值。",
+                    review.conflicts.len(),
+                )))
+                .children(review.details().map(caption))
                 .child(
                     div()
                         .flex()
                         .flex_wrap()
                         .gap(px(8.))
                         .child(
-                            theme::button(
-                                "account-login-browser",
-                                "在浏览器打开",
-                                Tone::Primary,
-                                available,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.open_account_login(cx))),
+                            theme::button("sync-keep-local", "保留本机", Tone::Secondary, can_sync)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.sync_account(Some(ConflictChoice::Local), cx)
+                                })),
                         )
                         .child(
-                            theme::button("account-cancel", "取消", Tone::Ghost, available)
+                            theme::button("sync-use-cloud", "使用云端", Tone::Secondary, can_sync)
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    let state = this.account_sync.as_mut().expect("account UI");
-                                    if !state.busy {
-                                        state.pairing = None;
-                                        state.status = None;
-                                        cx.notify();
-                                    }
+                                    this.sync_account(Some(ConflictChoice::Remote), cx)
                                 })),
+                        )
+                        .child(
+                            theme::button("sync-review", "重新检查", Tone::Ghost, can_sync)
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.sync_account(None, cx)),
+                                ),
                         ),
                 )
-        } else {
-            body.child(caption("同步服务地址")).child(
+            })
+            .when(link.enabled && available && !can_sync, |el| {
+                el.child(caption("完成当前录制或保存编辑后即可同步。"))
+            })
+        } else if let Some(pairing) = &state.pairing {
+            let body = if let Some(pin) = &pairing.pin {
+                body.child(
+                    div()
+                        .text_size(px(18.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("配对码  {pin}")),
+                )
+                .child(caption(
+                    "在浏览器中登录 Alinko，输入上方 6 位配对码。配对码 10 分钟内有效。",
+                ))
+            } else {
+                body.child(caption("请在浏览器中登录或注册，然后返回这里。"))
+            };
+            body.child(
                 div()
                     .flex()
                     .flex_wrap()
-                    .items_center()
                     .gap(px(8.))
-                    .child(div().min_w(px(200.)).flex_1().child(state.endpoint.clone()))
                     .child(
-                        theme::button("account-connect", "连接账号", Tone::Primary, available)
-                            .on_click(cx.listener(|this, _, _, cx| this.connect_account(cx))),
+                        theme::button(
+                            "account-login-browser",
+                            "在浏览器打开",
+                            Tone::Primary,
+                            available,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.open_account_login(cx))),
+                    )
+                    .child(
+                        theme::button("account-cancel", "取消", Tone::Ghost, available).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                let state = this.account_sync.as_mut().expect("account UI");
+                                if !state.busy {
+                                    if let Some(pairing) = state.pairing.take() {
+                                        cx.background_executor()
+                                            .spawn(async move { pairing.cancel() })
+                                            .detach();
+                                    }
+                                    state.status = None;
+                                    cx.notify();
+                                }
+                            }),
+                        ),
                     ),
             )
+        } else {
+            body.when(state.custom, |el| el.child(caption("同步服务地址")))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.))
+                        .when(state.custom, |el| {
+                            el.child(div().min_w(px(200.)).flex_1().child(state.endpoint.clone()))
+                        })
+                        .child(
+                            theme::button(
+                                "account-connect",
+                                if state.custom {
+                                    "连接账号"
+                                } else {
+                                    "登录 Alinko"
+                                },
+                                Tone::Primary,
+                                available,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.connect_account(cx))),
+                        )
+                        .child(
+                            theme::button(
+                                "account-provider",
+                                if state.custom {
+                                    "返回 Alinko"
+                                } else {
+                                    "使用自建服务"
+                                },
+                                Tone::Ghost,
+                                available,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let state = this.account_sync.as_mut().expect("account UI");
+                                if !state.busy {
+                                    state.custom = !state.custom;
+                                    state.status = None;
+                                    cx.notify();
+                                }
+                            })),
+                        ),
+                )
         };
         Some(
             body.when(state.busy && state.pairing.is_none(), |el| {
