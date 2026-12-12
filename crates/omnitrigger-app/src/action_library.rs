@@ -4,6 +4,7 @@ use crate::{
     button, caption, card, combo, heading, icon, icon_button, icon_tile, section_title, small,
     status_pill, theme, ActionSpec, CapSize, Context, Div, Icon, Page, Tone, Workspace,
 };
+use crate::{plugin_install::INSPECTOR, plugins::PluginActionRef};
 use gpui::{div, prelude::*, px, Focusable, FontWeight, MouseButton, Window};
 
 /// 琥珀色提示条，用于插件未就绪等需要用户处理的状态。
@@ -65,9 +66,8 @@ impl Workspace {
     ) -> impl IntoElement {
         let query = self.action_search.read(cx).text().trim().to_lowercase();
         let catalogue = self.plugins.catalogue();
-        let catalogue_error = catalogue.as_ref().err().map(ToString::to_string);
+        let catalogue_error = self.plugins.raishot_error().map(ToString::to_string);
         let actions: Vec<_> = catalogue
-            .unwrap_or_default()
             .into_iter()
             .filter(|action| {
                 format!(
@@ -151,6 +151,8 @@ impl Workspace {
         let browser = self.browser_catalog(&query, cx);
         let action_cards: Vec<_> = actions.into_iter().enumerate().map(|(index, action)| {
         let reference = action.reference;
+        let inspector = reference.plugin_id == INSPECTOR.id;
+        let (glyph, tint) = crate::action_look(&ActionSpec::Plugin(reference.clone()));
         let reason = self.action_unavailable_reason(&ActionSpec::Plugin(reference.clone()));
         let ready = reason.is_none();
         let count = self.triggers.bindings().iter().filter(|binding| matches!(&binding.action,
@@ -166,7 +168,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap(px(14.))
-                    .child(icon_tile(Icon::Capture, theme::PINK, 40.))
+                    .child(icon_tile(glyph, tint, 40.))
                     .child(
                         div()
                             .flex_1()
@@ -194,7 +196,7 @@ impl Workspace {
                     .text_color(rgb(theme::TEXT_MUTED))
                     .child(action.description),
             )
-            .when_some(reason, |el, reason| {
+            .when_some(reason.filter(|_| !inspector || self.plugin_settings_error.is_some()), |el, reason| {
                 el.child(
                     notice(reason).child(
                         small(button(
@@ -209,6 +211,9 @@ impl Workspace {
                     ),
                 )
             })
+            .when(inspector, |el| {
+                el.when_some(self.inspector_status.clone(), |el, status| el.child(notice(status)))
+            })
             .child(
                 div()
                     .flex()
@@ -219,6 +224,9 @@ impl Workspace {
                             .child(combo(&crate::caps_for(&spec), CapSize::Small))
                     })
                     .child(div().flex_1())
+                    .when(inspector, |el| {
+                        el.child(self.inspector_button(ready, cx))
+                    })
                     .child(
                         icon_button(
                             ("bind-plugin-action", index),
@@ -231,7 +239,7 @@ impl Workspace {
                             } else {
                                 "设置触发"
                             },
-                            Tone::Primary,
+                            if inspector { Tone::Secondary } else { Tone::Primary },
                             !self.recording,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| this.choose_plugin_action(reference.clone(), action.title.clone(), cx))),
@@ -295,17 +303,48 @@ impl Workspace {
             .map(|el| self.smooth_scroll.wrap("action-library", el))
     }
 
+    fn inspector_button(&self, ready: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let busy = self.executor.is_plugin_running(INSPECTOR.id);
+        let available = !self.recording && !busy && self.plugin_settings_error.is_none();
+        if ready {
+            icon_button(
+                "open-inspector",
+                Icon::Play,
+                "打开",
+                Tone::Primary,
+                available,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.open_inspector(cx)))
+        } else {
+            icon_button(
+                "install-inspector",
+                Icon::ArrowDown,
+                if self.inspector_installing {
+                    "正在准备…"
+                } else if self.plugins.inspector_enabled() {
+                    "修复"
+                } else {
+                    "启用"
+                },
+                Tone::Primary,
+                available
+                    && self.install_events.is_none()
+                    && !self.executor.is_plugin_running("raishot"),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.install_inspector(cx)))
+        }
+    }
+
     /// 扩展页：浏览器连接器、插件与本地动作包的安装和状态集中在此。
     pub(super) fn render_extensions(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let installing = self.install_events.is_some();
         let busy = self.executor.is_plugin_running("raishot");
-        let catalogue_error = self.plugins.catalogue().err().map(|e| e.to_string());
+        let catalogue_error = self.plugins.raishot_error().map(ToString::to_string);
         let ready = self.plugin_settings_error.is_none()
             && self.plugins.raishot_enabled()
-            && self.plugins.catalogue().is_ok_and(|actions| {
-                actions
-                    .iter()
-                    .any(|action| self.plugins.availability(&action.reference).is_ok())
+            && self.plugins.catalogue().iter().any(|action| {
+                action.reference.plugin_id == "raishot"
+                    && self.plugins.availability(&action.reference).is_ok()
             });
         let raishot = extension_card(
             Icon::Capture,
@@ -322,7 +361,7 @@ impl Workspace {
                 icon_button(
                     "install-raishot",
                     Icon::ArrowDown,
-                    if installing {
+                    if self.raishot_install_origin.is_some() {
                         "正在准备…"
                     } else {
                         "启用"
@@ -369,6 +408,65 @@ impl Workspace {
                     )
                 }),
         );
+        let reference = PluginActionRef::inspector();
+        let inspector_ready =
+            self.plugin_settings_error.is_none() && self.plugins.availability(&reference).is_ok();
+        let inspector = extension_card(
+            Icon::Clipboard,
+            theme::ACCENT_2,
+            "剪贴板查看器",
+            if self.inspector_installing {
+                "正在查找本机程序，缺少时自动下载并校验。"
+            } else if inspector_ready {
+                "查看剪贴板和拖放数据。再次打开会唤起窗口并刷新。"
+            } else if self.plugins.inspector_enabled() {
+                "程序缺失或校验失败，修复后可继续使用原有绑定。"
+            } else {
+                "查看剪贴板和拖放数据的文本、图像与原始字节。启用时自动安装。"
+            },
+            self.inspector_button(inspector_ready, cx),
+        )
+        .when_some(self.inspector_status.clone(), |el, status| {
+            el.child(notice(status))
+        })
+        .when(self.plugins.inspector_enabled(), |el| {
+            el.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .when(inspector_ready, |el| {
+                        el.child(status_pill("已启用", theme::ACCENT)).child(
+                            small(button(
+                                "bind-inspector",
+                                "设置触发",
+                                Tone::Ghost,
+                                !self.recording,
+                            ))
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.choose_plugin_action(
+                                        reference.clone(),
+                                        "剪贴板查看器".into(),
+                                        cx,
+                                    );
+                                },
+                            )),
+                        )
+                    })
+                    .child(
+                        small(button(
+                            "disable-inspector",
+                            "停用",
+                            Tone::Ghost,
+                            !installing && !busy && !self.executor.is_plugin_running(INSPECTOR.id),
+                        ))
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.save_inspector_settings(false, cx)),
+                        ),
+                    ),
+            )
+        });
         let legacy_enabled = self.plugins.legacy_enabled();
         let legacy = extension_card(
             Icon::Layers,
@@ -442,6 +540,7 @@ impl Workspace {
             .children(self.render_banner(cx))
             .child(self.render_browser_connector(cx))
             .child(raishot)
+            .child(inspector)
             .child(legacy)
             .child(packages);
         div()
@@ -457,7 +556,8 @@ impl Workspace {
     pub(super) fn plugin_action_fields(&self, cx: &mut Context<Self>) -> Div {
         let action = self.draft_action.clone();
         let reason = self.action_unavailable_reason(&action);
-        let alternatives = self.plugins.catalogue().unwrap_or_default();
+        let alternatives = self.plugins.catalogue();
+        let (glyph, tint) = crate::action_look(&action);
         let id = self
             .pending
             .as_ref()
@@ -478,7 +578,7 @@ impl Workspace {
                     .bg(rgb(theme::BACKGROUND))
                     .border_1()
                     .border_color(rgb(theme::BORDER))
-                    .child(icon_tile(Icon::Capture, theme::PINK, 34.))
+                    .child(icon_tile(glyph, tint, 34.))
                     .child(
                         div()
                             .flex_1()
@@ -533,18 +633,15 @@ impl Workspace {
                                         {
                                             return;
                                         }
-                                        let previous_title =
-                                            this.plugins.catalogue().ok().and_then(|actions| {
-                                                actions
-                                                    .into_iter()
-                                                    .find(|action| {
-                                                        this.draft_action
-                                                            == ActionSpec::Plugin(
-                                                                action.reference.clone(),
-                                                            )
-                                                    })
-                                                    .map(|action| action.title)
-                                            });
+                                        let previous_title = this
+                                            .plugins
+                                            .catalogue()
+                                            .into_iter()
+                                            .find(|action| {
+                                                this.draft_action
+                                                    == ActionSpec::Plugin(action.reference.clone())
+                                            })
+                                            .map(|action| action.title);
                                         let name = this.message.read(cx).text();
                                         let use_default_name = name.trim().is_empty()
                                             || previous_title.as_deref() == Some(name.as_str());

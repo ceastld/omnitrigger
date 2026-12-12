@@ -34,6 +34,7 @@ pub enum Icon {
     Bell,
     Terminal,
     Capture,
+    Clipboard,
     Search,
     Sliders,
     Close,
@@ -50,6 +51,13 @@ pub enum Icon {
 }
 
 const ICONS: &[(Icon, &str, &str)] = &[
+    (
+        Icon::Clipboard,
+        "icons/clipboard.svg",
+        icon!(
+            r##"<rect x="8" y="2.5" width="8" height="4" rx="1.5" stroke-width="1.7"/><path d="M8 4.5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-13a2 2 0 0 0-2-2h-2M8 11h8M8 15h5" stroke-width="1.7"/>"##
+        ),
+    ),
     (
         Icon::Browser,
         "icons/browser.svg",

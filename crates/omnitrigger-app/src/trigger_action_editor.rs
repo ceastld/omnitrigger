@@ -210,8 +210,8 @@ impl Workspace {
             .child(
                 Self::kind_tile(
                     "plugin-action",
-                    Icon::Capture,
-                    theme::PINK,
+                    Icon::Plug,
+                    theme::ACCENT_2,
                     "插件动作",
                     matches!(active, ActionSpec::Plugin(_)),
                 )
@@ -219,17 +219,17 @@ impl Workspace {
                     if matches!(this.draft_action, ActionSpec::Plugin(_)) {
                         return;
                     }
-                    match this.plugins.catalogue() {
-                        Ok(actions) => {
-                            if let Some(action) = actions.into_iter().next() {
-                                this.load_action(ActionSpec::Plugin(action.reference), cx);
-                                if this.message.read(cx).text().trim().is_empty() {
-                                    this.message
-                                        .update(cx, |input, cx| input.set_text(action.title, cx));
-                                }
-                            }
+                    let actions = this.plugins.catalogue();
+                    if let Some(action) = actions
+                        .iter()
+                        .find(|a| this.plugins.availability(&a.reference).is_ok())
+                        .or(actions.first())
+                    {
+                        this.load_action(ActionSpec::Plugin(action.reference.clone()), cx);
+                        if this.message.read(cx).text().trim().is_empty() {
+                            this.message
+                                .update(cx, |input, cx| input.set_text(action.title.clone(), cx));
                         }
-                        Err(error) => this.error = Some(error.to_string()),
                     }
                     cx.notify();
                 })),

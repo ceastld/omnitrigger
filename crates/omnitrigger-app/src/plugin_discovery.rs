@@ -54,7 +54,7 @@ fn parse_version(text: &str) -> Option<Version> {
     parts.next().is_none().then_some(version)
 }
 
-fn local_install_path(path: &Path) -> bool {
+pub(super) fn local_install_path(path: &Path) -> bool {
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};
@@ -145,13 +145,10 @@ fn find_in(running: &[PathBuf], configured: Option<&Path>, roots: &[PathBuf]) ->
     best(&mut directories.into_iter())
 }
 
-/// 本机常见的 RaiShot 安装根目录。`shared` 为 OmniTrigger 下载时使用的共享位置，
-/// `legacy` 为早期版本安装在 OmniTrigger 配置目录下的副本，保留以继续复用。
-pub fn find(configured: Option<&Path>, shared: Option<&Path>, legacy: &Path) -> Option<Installed> {
-    let mut roots: Vec<PathBuf> = shared.map(Path::to_path_buf).into_iter().collect();
+pub(super) fn package_roots(package: &str) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
     let quicker = |base: PathBuf| {
-        ["_packages", "packages"]
-            .map(|folder| base.join("Quicker").join(folder).join(QUICKER_PACKAGE))
+        ["_packages", "packages"].map(|folder| base.join("Quicker").join(folder).join(package))
     };
     #[cfg(windows)]
     if let Some(documents) = omnitrigger_windows::documents_dir() {
@@ -162,6 +159,14 @@ pub fn find(configured: Option<&Path>, shared: Option<&Path>, legacy: &Path) -> 
             roots.extend(quicker(base));
         }
     }
+    roots
+}
+
+/// 本机常见的 RaiShot 安装根目录。`shared` 为 OmniTrigger 下载时使用的共享位置，
+/// `legacy` 为早期版本安装在 OmniTrigger 配置目录下的副本，保留以继续复用。
+pub fn find(configured: Option<&Path>, shared: Option<&Path>, legacy: &Path) -> Option<Installed> {
+    let mut roots: Vec<PathBuf> = shared.map(Path::to_path_buf).into_iter().collect();
+    roots.extend(package_roots(QUICKER_PACKAGE));
     if let Some(base) = std::env::var_os("ProgramFiles").map(PathBuf::from) {
         roots.push(base.join("RaiShot"));
     }

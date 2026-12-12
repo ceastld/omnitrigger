@@ -124,6 +124,12 @@ Windows 安装程序由 Jordan Russell 与 Martijn Laan 的 Inno Setup 6 生成�
 
 `design/` 是开发用的界面设计预览，依赖 React 18.3.1 与 React DOM 18.3.1（MIT），开发工具为 Vite 7.3.7、`@vitejs/plugin-react` 5.1.4、`@types/react`、`@types/react-dom`（均为 MIT）与 TypeScript 5.9.3（Apache-2.0）。精确版本、下载来源与完整性以 `design/package-lock.json` 为准，已核对 npm 包声明的许可。这些依赖只在作者本机运行预览时安装，不进入 Windows 发行包、网站或 CI 构建产物。预览数据由应用导出，图标与配色来自本项目源码。
 
+## 可选下载的 ClipboardInspector
+
+剪贴板查看器使用 Cea 发布的独立 Windows 程序 [ClipboardInspector 1.3.3.0](https://quicker-pkgs.s3.bitiful.net/cea.clipboard-inspector/ClipboardInspector.1.3.3.0.zip)。用户启用后，OmniTrigger 从本机已有包或发布者的公开下载地址取得程序，校验 SHA-256 后按独立进程启动。运行需要 .NET Framework 4.7.2 或更高版本。
+
+该发布包仅含 `ClipboardInspector.exe`，未附开源许可证。程序权利归原权利人所有，使用遵循发布者的授权条件。OmniTrigger 的仓库和安装包均不包含该程序、源码或素材，本项目的 MIT 许可不覆盖该程序。
+
 ## 可选下载的 RaiShot 运行程序
 
 RaiShot 截图适配描述和 OmniTrigger 安装器属于本项目代码；截图能力由用户选择安装后独立下载的 [RaiShot v0.4.15 发布包](https://github.com/ceastld/raishot/releases/tag/v0.4.15) 提供。该外部程序使用 GPL-3.0-or-later，不能将其二进制、运行库或素材视为本项目 MIT 资源。

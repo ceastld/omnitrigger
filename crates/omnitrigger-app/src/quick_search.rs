@@ -495,7 +495,6 @@ impl SearchIndex {
             workspace
                 .plugins
                 .catalogue()
-                .unwrap_or_default()
                 .iter()
                 .map(SearchAction::from_plugin),
         );

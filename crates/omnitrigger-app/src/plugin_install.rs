@@ -1,4 +1,7 @@
-//! 插件依赖的后台边界。RaiShot只校验、下载和解包；Legacy固定准备/停止作业复用同一worker。
+//! 插件依赖的后台边界。下载和解包不执行程序，各插件共享同一个安装作业槽。
+#[path = "portable_plugin.rs"]
+mod portable;
+pub(crate) use portable::INSPECTOR;
 #[path = "plugin_discovery.rs"]
 mod discovery;
 #[path = "legacy_package_install.rs"]
@@ -41,6 +44,7 @@ pub enum InstallEvent {
         downloaded: bool,
     },
     Failed(String),
+    InspectorPrepared(Result<(), String>),
     LegacyFinished(Box<crate::legacy_plugin_work::LegacyFinished>),
     LegacyInstalled(
         Result<
@@ -119,6 +123,13 @@ pub fn start_prepare(
         if let Err(message) = result {
             let _ = events.send(InstallEvent::Failed(message));
         }
+    })
+}
+
+pub(crate) fn start_inspector() -> Result<Receiver<InstallEvent>, String> {
+    start_worker(move |events| {
+        let result = INSPECTOR.prepare();
+        let _ = events.send(InstallEvent::InspectorPrepared(result));
     })
 }
 
@@ -562,9 +573,12 @@ exit $LASTEXITCODE
                 .recv_timeout(std::time::Duration::from_secs(60))
                 .unwrap()
             {
-                InstallEvent::LegacyFinished(_)
+                InstallEvent::InspectorPrepared(_)
+                | InstallEvent::LegacyFinished(_)
                 | InstallEvent::LegacyInstalled(_)
-                | InstallEvent::LegacyInstallProgress(_) => panic!("RaiShot测试收到Legacy作业事件"),
+                | InstallEvent::LegacyInstallProgress(_) => {
+                    panic!("RaiShot 测试收到其他插件作业事件")
+                }
                 InstallEvent::Progress(_) => {}
                 InstallEvent::Failed(message) => panic!("{message}"),
                 InstallEvent::Finished {

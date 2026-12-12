@@ -113,6 +113,10 @@ pub struct ExecutionEvent {
 pub enum ExecutionOutcome {
     ShortcutSent,
     WindowApplied,
+    /// 独立 GUI 的终态只确认已创建进程，窗口是否已就绪由外部程序管理。
+    Launched {
+        pid: u32,
+    },
     Started {
         pid: u32,
     },
@@ -174,6 +178,7 @@ struct Request {
 
 enum ExecutableAction {
     Command(CommandAction),
+    Launch(CommandAction),
     GuardedCommand(CommandAction, omnitrigger_windows::ShortcutTarget),
     Shortcut(Box<dyn FnOnce() -> Result<(), String> + Send>),
     Window(Box<dyn FnOnce() -> Result<(), String> + Send>),
@@ -267,6 +272,27 @@ impl CommandExecutor {
     ) -> Result<(), String> {
         command.validate()?;
         self.submit_request(id, ExecutableAction::Command(command), group)
+    }
+
+    pub fn submit_plugin(
+        &self,
+        id: u64,
+        plugin: crate::plugins::ResolvedPluginAction,
+    ) -> Result<(), String> {
+        use crate::plugins::ProcessCompletion;
+        match plugin.completion {
+            ProcessCompletion::ProcessExit => {
+                self.submit_group(id, plugin.command, Some(plugin.group))
+            }
+            ProcessCompletion::ProcessStarted => {
+                plugin.command.validate()?;
+                self.submit_request(
+                    id,
+                    ExecutableAction::Launch(plugin.command),
+                    Some(plugin.group),
+                )
+            }
+        }
     }
 
     /// 旧API保留；调用方不需要跟踪时丢弃准确回执，不改变发送路径。
@@ -512,6 +538,7 @@ impl CommandExecutor {
         if matches!(
             event.outcome,
             ExecutionOutcome::Finished { .. }
+                | ExecutionOutcome::Launched { .. }
                 | ExecutionOutcome::Failed { .. }
                 | ExecutionOutcome::ShortcutSent
                 | ExecutionOutcome::WindowApplied
@@ -606,6 +633,12 @@ fn run(requests: Receiver<Request>, events: SyncSender<ExecutionEvent>, stopping
                     ExecutableAction::Window(apply) => match apply() {
                         Ok(()) => ExecutionOutcome::WindowApplied,
                         Err(message) => ExecutionOutcome::Failed { message },
+                    },
+                    ExecutableAction::Launch(command) => match spawn(command) {
+                        Ok(child) => ExecutionOutcome::Launched { pid: child.id() },
+                        Err(error) => ExecutionOutcome::Failed {
+                            message: format!("启动程序失败：{error}"),
+                        },
                     },
                     command @ (ExecutableAction::Command(_)
                     | ExecutableAction::GuardedCommand(_, _)) => match spawn_request(command) {
@@ -775,6 +808,7 @@ mod tests {
                     if matches!(
                         event.outcome,
                         ExecutionOutcome::Finished { .. }
+                            | ExecutionOutcome::Launched { .. }
                             | ExecutionOutcome::Failed { .. }
                             | ExecutionOutcome::ShortcutSent
                             | ExecutionOutcome::WindowApplied
@@ -815,6 +849,57 @@ mod tests {
                 }
             }
             other => panic!("未知测试模式：{other}"),
+        }
+    }
+
+    #[test]
+    fn inspector_launch_releases_group_before_gui_exit_and_reports_spawn_failure() {
+        let executor = CommandExecutor::new();
+        let dir = tempfile::tempdir().unwrap();
+        let gate = dir.path().join("release");
+        let output = dir.path().join("done");
+        let group = "clipboard-inspector/open";
+        let submit = |command: CommandAction| {
+            executor.submit_plugin(
+                7,
+                crate::plugins::ResolvedPluginAction {
+                    command,
+                    group: group.into(),
+                    completion: crate::plugins::ProcessCompletion::ProcessStarted,
+                    plugin_version: "1.0.0".into(),
+                },
+            )
+        };
+        submit(fixture(
+            "wait_write",
+            &[gate.display().to_string(), output.display().to_string()],
+        ))
+        .unwrap();
+        assert!(executor.is_group_running(group));
+        assert!(matches!(
+            terminal(&executor, 7),
+            ExecutionOutcome::Launched { .. }
+        ));
+        assert!(!executor.is_group_running(group));
+        submit(CommandAction {
+            program: scratch().display().to_string(),
+            args: vec![],
+            working_directory: None,
+        })
+        .unwrap();
+        assert!(matches!(
+            terminal(&executor, 7),
+            ExecutionOutcome::Failed { .. }
+        ));
+        assert!(!executor.is_group_running(group));
+        std::fs::write(&gate, "release").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !output.exists() {
+            assert!(
+                Instant::now() < deadline,
+                "未确认子进程在释放配额后继续运行"
+            );
+            thread::sleep(POLL_INTERVAL);
         }
     }
 

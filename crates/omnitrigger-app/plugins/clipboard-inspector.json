@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "hostApiVersion": 1,
+  "id": "clipboard-inspector",
+  "version": "1.0.0",
+  "name": "ClipboardInspector",
+  "description": "检视剪贴板和拖放数据",
+  "settings": [],
+  "actions": [
+    {
+      "id": "open",
+      "version": 1,
+      "title": "剪贴板查看器",
+      "description": "查看剪贴板或拖放数据的格式、文本、图像和原始字节。再次打开可唤起窗口并刷新。",
+      "parameters": [],
+      "defaultTrigger": {
+        "held": [ { "kind": "key", "value": 162 }, { "kind": "key", "value": 164 } ],
+        "activation": { "kind": "press", "value": { "kind": "key", "value": 73 } }
+      },
+      "runner": {
+        "kind": "process",
+        "program": { "setting": "installedProgram" },
+        "args": [],
+        "workingDirectory": { "parentOfSetting": "installedProgram" },
+        "completion": "process_started"
+      },
+      "concurrency": { "group": "open", "maxRunning": 1, "onBusy": "reject" },
+      "effects": [ "clipboard_read", "clipboard_write" ]
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 //! 声明式插件目录、本机设置与调用解析。所有文件访问均在输入 Hook 之外。
 use crate::execution::CommandAction;
+use crate::plugin_install::INSPECTOR;
 use omnitrigger_core::{Activation, Button, Engine, MouseButton, TriggerSpec, WheelDirection};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -10,6 +11,13 @@ use std::{
 };
 
 const RAISHOT_MANIFEST: &str = include_str!("../plugins/raishot.json");
+static INSPECTOR_MANIFEST: std::sync::LazyLock<PluginManifest> = std::sync::LazyLock::new(|| {
+    PluginManifest::decode_for(
+        include_str!("../plugins/clipboard-inspector.json"),
+        INSPECTOR.id,
+    )
+    .expect("内置剪贴板查看器清单必须有效")
+});
 pub(crate) const RAISHOT_MANIFEST_PATH: &str = "plugins/raishot/manifest.json";
 const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 
@@ -24,6 +32,10 @@ pub struct PluginActionRef {
 }
 
 impl PluginActionRef {
+    pub fn inspector() -> Self {
+        INSPECTOR_MANIFEST.reference(&INSPECTOR_MANIFEST.actions[0])
+    }
+
     #[cfg(test)]
     pub fn raishot_capture() -> Self {
         Self {
@@ -72,6 +84,7 @@ pub enum PluginError {
     PathNotConfigured,
     InvalidPath(String),
     ProgramMissing(String),
+    InspectorUnavailable(String),
     ActionMissing(String),
     IncompatibleVersion,
     InvalidParameters(String),
@@ -88,6 +101,7 @@ impl PluginError {
             Self::PathNotConfigured => "path_not_configured",
             Self::InvalidPath(_) => "invalid_path",
             Self::ProgramMissing(_) => "program_missing",
+            Self::InspectorUnavailable(_) => "inspector_unavailable",
             Self::ActionMissing(_) => "action_missing",
             Self::IncompatibleVersion => "incompatible_version",
             Self::InvalidParameters(_) => "invalid_parameters",
@@ -102,7 +116,10 @@ impl fmt::Display for PluginError {
         match self {
             Self::InvalidReference => formatter.write_str("插件动作引用格式有误。"),
             Self::PluginMissing(id) => write!(formatter, "插件 {id} 不可用，请安装对应适配。"),
-            Self::Disabled => formatter.write_str("RaiShot 插件已停用，请在“扩展”页启用。"),
+            Self::Disabled => formatter.write_str("插件尚未启用，请在“扩展”页启用。"),
+            Self::InspectorUnavailable(reason) => {
+                write!(formatter, "剪贴板查看器不可用，{reason}请重新启用。")
+            }
             Self::PathNotConfigured => formatter.write_str("RaiShot 尚未就绪，请在“扩展”页启用。"),
             Self::InvalidPath(reason) => write!(formatter, "RaiShot CLI 路径无效：{reason}"),
             Self::ProgramMissing(path) => {
@@ -112,7 +129,7 @@ impl fmt::Display for PluginError {
                 )
             }
             Self::ActionMissing(id) => {
-                write!(formatter, "RaiShot 不提供动作 {id}，请检查适配版本。")
+                write!(formatter, "插件不提供动作 {id}，请检查适配版本。")
             }
             Self::IncompatibleVersion => formatter.write_str("插件动作版本不兼容，原绑定已保留。"),
             Self::InvalidParameters(reason) => write!(formatter, "插件动作参数有误：{reason}"),
@@ -127,6 +144,7 @@ impl std::error::Error for PluginError {}
 #[derive(Clone, Debug)]
 pub struct ResolvedPluginAction {
     pub command: CommandAction,
+    pub completion: ProcessCompletion,
     pub group: String,
     pub plugin_version: String,
 }
@@ -146,6 +164,7 @@ pub struct Plugins {
     manifest_path: Option<PathBuf>,
     manifest: Result<PluginManifest, PluginError>,
     available: Result<(), PluginError>,
+    inspector_available: Result<(), PluginError>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -153,6 +172,12 @@ pub struct Plugins {
 struct PluginSettings {
     version: u32,
     raishot: RaiShotSettings,
+    #[serde(
+        default,
+        rename = "clipboardInspectorEnabled",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    inspector_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     legacy: Option<LegacySettings>,
 }
@@ -177,6 +202,7 @@ impl Default for Plugins {
         let mut plugins = Self {
             settings: PluginSettings {
                 version: 1,
+                inspector_enabled: false,
                 legacy: None,
                 raishot: RaiShotSettings {
                     enabled: true,
@@ -186,6 +212,7 @@ impl Default for Plugins {
             manifest_path: None,
             manifest: PluginManifest::decode(RAISHOT_MANIFEST),
             available: Err(PluginError::PathNotConfigured),
+            inspector_available: Err(PluginError::Disabled),
         };
         plugins.refresh();
         plugins
@@ -313,6 +340,26 @@ impl Plugins {
             .manifest_sha256 = Some(digest);
     }
 
+    pub fn inspector_enabled(&self) -> bool {
+        self.settings.inspector_enabled
+    }
+
+    pub fn set_inspector_enabled(&self, config: &Path, enabled: bool) -> Result<Self, PluginError> {
+        Self::edit_settings(config, |latest| {
+            if self.inspector_enabled() != latest.inspector_enabled() {
+                return Err(PluginError::Settings(
+                    "剪贴板查看器设置已变更，请刷新后重试。".into(),
+                ));
+            }
+            latest.settings.inspector_enabled = enabled;
+            latest.refresh_availability();
+            if enabled {
+                latest.inspector_available.clone()?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn raishot_path(&self) -> &str {
         &self.settings.raishot.cli_path
     }
@@ -375,6 +422,7 @@ impl Plugins {
 
     /// 程序启动失败时仅重查当前适配快照，避免运行中的其他动作切换清单。
     pub fn refresh_availability(&mut self) {
+        self.inspector_available = self.inspector_program().map(drop);
         self.available = self.manifest.as_ref().map_err(Clone::clone).and_then(|_| {
             if !self.settings.raishot.enabled {
                 return Err(PluginError::Disabled);
@@ -383,38 +431,54 @@ impl Plugins {
         });
     }
 
-    pub fn catalogue(&self) -> Result<Vec<PluginCatalogAction>, PluginError> {
-        let manifest = self.manifest.as_ref().map_err(Clone::clone)?;
-        Ok(manifest
-            .actions
+    fn inspector_program(&self) -> Result<PathBuf, PluginError> {
+        if !self.inspector_enabled() {
+            return Err(PluginError::Disabled);
+        }
+        INSPECTOR
+            .verified_program()
+            .map_err(PluginError::InspectorUnavailable)
+    }
+
+    pub fn raishot_error(&self) -> Option<&PluginError> {
+        self.manifest.as_ref().err()
+    }
+
+    pub fn catalogue(&self) -> Vec<PluginCatalogAction> {
+        // 无效的本地清单只影响对应插件，不隐藏其它已知动作。
+        self.manifest
             .iter()
-            .map(|action| PluginCatalogAction {
-                reference: PluginActionRef {
-                    plugin_id: manifest.id.clone(),
-                    action_id: action.id.clone(),
-                    action_version: action.version,
-                    parameters: BTreeMap::new(),
-                },
-                plugin_name: manifest.name.clone(),
-                title: action.title.clone(),
-                description: action.description.clone(),
+            .chain(std::iter::once(&*INSPECTOR_MANIFEST))
+            .flat_map(|manifest| {
+                manifest
+                    .actions
+                    .iter()
+                    .map(move |action| PluginCatalogAction {
+                        reference: manifest.reference(action),
+                        plugin_name: manifest.name.clone(),
+                        title: action.title.clone(),
+                        description: action.description.clone(),
+                    })
             })
-            .collect())
+            .collect()
     }
 
     pub fn action_title(&self, reference: &PluginActionRef) -> Option<String> {
-        let action = self.definition(reference).ok()?;
-        let manifest = self.manifest.as_ref().ok()?;
+        let (manifest, action) = self.definition(reference).ok()?;
         Some(format!("{} / {}", manifest.name, action.title))
     }
 
     pub fn availability(&self, reference: &PluginActionRef) -> Result<(), PluginError> {
         self.definition(reference)?;
-        self.available.clone()
+        if reference.plugin_id == INSPECTOR.id {
+            self.inspector_available.clone()
+        } else {
+            self.available.clone()
+        }
     }
 
     pub fn concurrency_group(&self, reference: &PluginActionRef) -> Option<String> {
-        let action = self.definition(reference).ok()?;
+        let (_, action) = self.definition(reference).ok()?;
         Some(format!(
             "{}/{}",
             reference.plugin_id, action.concurrency.group
@@ -426,7 +490,8 @@ impl Plugins {
         reference: &PluginActionRef,
         id: u64,
     ) -> Result<TriggerSpec, PluginError> {
-        let spec = self.definition(reference)?.default_trigger.spec(id);
+        let (_, action) = self.definition(reference)?;
+        let spec = action.default_trigger.spec(id);
         Engine::new(vec![spec.clone()])
             .map_err(|error| PluginError::InvalidManifest(error.to_string()))?;
         Ok(spec)
@@ -436,12 +501,21 @@ impl Plugins {
         &self,
         reference: &PluginActionRef,
     ) -> Result<ResolvedPluginAction, PluginError> {
-        let action = self.definition(reference)?;
-        if !self.settings.raishot.enabled {
-            return Err(PluginError::Disabled);
-        }
-        validate_program(&self.settings.raishot.cli_path)?;
-        let program = self.settings.raishot.cli_path.clone();
+        let (manifest, action) = self.definition(reference)?;
+        let program = if manifest.id == INSPECTOR.id {
+            self.inspector_program()?
+                .into_os_string()
+                .into_string()
+                .map_err(|_| {
+                    PluginError::InspectorUnavailable("程序路径不是有效的 Unicode。".into())
+                })?
+        } else {
+            if !self.settings.raishot.enabled {
+                return Err(PluginError::Disabled);
+            }
+            validate_program(&self.settings.raishot.cli_path)?;
+            self.settings.raishot.cli_path.clone()
+        };
         let command = CommandAction {
             working_directory: Path::new(&program)
                 .parent()
@@ -455,20 +529,24 @@ impl Plugins {
                 .collect(),
         };
         command.validate().map_err(PluginError::InvalidParameters)?;
-        let manifest = self.manifest.as_ref().map_err(Clone::clone)?;
         Ok(ResolvedPluginAction {
             command,
+            completion: action.runner.completion,
             group: format!("{}/{}", manifest.id, action.concurrency.group),
             plugin_version: manifest.version.clone(),
         })
     }
 
-    fn definition(&self, reference: &PluginActionRef) -> Result<&ActionDefinition, PluginError> {
+    fn definition(
+        &self,
+        reference: &PluginActionRef,
+    ) -> Result<(&PluginManifest, &ActionDefinition), PluginError> {
         reference.validate()?;
-        let manifest = self.manifest.as_ref().map_err(Clone::clone)?;
-        if reference.plugin_id != manifest.id {
-            return Err(PluginError::PluginMissing(reference.plugin_id.clone()));
-        }
+        let manifest = match reference.plugin_id.as_str() {
+            "raishot" => self.manifest.as_ref().map_err(Clone::clone)?,
+            id if id == INSPECTOR.id => &*INSPECTOR_MANIFEST,
+            _ => return Err(PluginError::PluginMissing(reference.plugin_id.clone())),
+        };
         let action = manifest
             .actions
             .iter()
@@ -482,7 +560,7 @@ impl Plugins {
                 "当前插件清单只支持无参数动作。".into(),
             ));
         }
-        Ok(action)
+        Ok((manifest, action))
     }
 }
 
@@ -673,7 +751,14 @@ struct ProcessRunner {
     program: SettingReference,
     args: Vec<LiteralArgument>,
     working_directory: ParentReference,
-    completion: String,
+    completion: ProcessCompletion,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProcessCompletion {
+    ProcessExit,
+    ProcessStarted,
 }
 
 #[derive(Clone, Deserialize)]
@@ -772,7 +857,20 @@ impl DefaultTrigger {
 }
 
 impl PluginManifest {
+    fn reference(&self, action: &ActionDefinition) -> PluginActionRef {
+        PluginActionRef {
+            plugin_id: self.id.clone(),
+            action_id: action.id.clone(),
+            action_version: action.version,
+            parameters: BTreeMap::new(),
+        }
+    }
+
     fn decode(text: &str) -> Result<Self, PluginError> {
+        Self::decode_for(text, "raishot")
+    }
+
+    fn decode_for(text: &str, expected_id: &str) -> Result<Self, PluginError> {
         if text.len() > MAX_MANIFEST_BYTES {
             return Err(PluginError::InvalidManifest("清单超过 64 KiB。".into()));
         }
@@ -781,26 +879,36 @@ impl PluginManifest {
         if manifest.schema_version != 1 || manifest.host_api_version != 1 {
             return Err(PluginError::IncompatibleVersion);
         }
-        if manifest.id != "raishot"
+        if manifest.id != expected_id
             || !valid_name(&manifest.version)
             || manifest.name.trim().is_empty()
             || manifest.description.trim().is_empty()
-            || manifest.settings.len() != 1
             || manifest.actions.is_empty()
             || manifest.actions.len() > 128
         {
             return Err(PluginError::InvalidManifest(
-                "当前只支持 RaiShot 适配，清单需要 1 到 128 个动作。".into(),
+                "清单身份或描述不符，需提供 1 到 128 个动作。".into(),
             ));
         }
-        let setting = &manifest.settings[0];
-        if setting.key != "cliPath"
-            || setting.kind != "executable_path"
-            || !setting.required
-            || setting.title.trim().is_empty()
-        {
-            return Err(PluginError::InvalidManifest("缺少 CLI 路径设置。".into()));
-        }
+        let (program, completion) = match manifest.settings.as_slice() {
+            [setting]
+                if expected_id == "raishot"
+                    && setting.key == "cliPath"
+                    && setting.kind == "executable_path"
+                    && setting.required
+                    && !setting.title.trim().is_empty() =>
+            {
+                ("cliPath", ProcessCompletion::ProcessExit)
+            }
+            [] if expected_id == INSPECTOR.id => {
+                ("installedProgram", ProcessCompletion::ProcessStarted)
+            }
+            _ => {
+                return Err(PluginError::InvalidManifest(
+                    "程序路径设置不符合适配契约。".into(),
+                ))
+            }
+        };
         let mut action_ids = BTreeSet::new();
         for action in &manifest.actions {
             if !valid_name(&action.id)
@@ -813,9 +921,10 @@ impl PluginManifest {
                 || action.effects.len() > 16
                 || action.effects.iter().any(|effect| !valid_name(effect))
                 || action.runner.kind != "process"
-                || action.runner.program.setting != "cliPath"
-                || action.runner.working_directory.parent_of_setting != "cliPath"
-                || action.runner.completion != "process_exit"
+                || action.runner.program.setting != program
+                || action.runner.working_directory.parent_of_setting != program
+                || action.runner.completion != completion
+                || (expected_id == INSPECTOR.id && !action.runner.args.is_empty())
                 || action.runner.args.len() > 128
                 || action
                     .runner
@@ -883,8 +992,9 @@ mod tests {
         let path = external_manifest(&directory, &manifest.to_string());
         let config_path = directory.join("bindings.json");
         let mut plugins = Plugins::load(&config_path).unwrap();
-        let catalogue = plugins.catalogue().unwrap();
-        assert_eq!(catalogue.len(), 2);
+        let catalogue = plugins.catalogue();
+        assert_eq!(catalogue.len(), 3);
+        assert_eq!(catalogue[2].reference, PluginActionRef::inspector());
         assert_eq!(catalogue[0].reference, PluginActionRef::raishot_capture());
         assert_eq!(catalogue[0].plugin_name, "RaiShot");
         assert_eq!(catalogue[1].title, "自定义截图");
@@ -925,14 +1035,19 @@ mod tests {
         plugins
             .configure_raishot(executable.to_string_lossy().into_owned(), true)
             .unwrap();
-        assert_eq!(plugins.catalogue().unwrap().len(), 2);
+        assert_eq!(plugins.catalogue().len(), 3);
         plugins.refresh();
-        assert!(plugins.catalogue().is_err());
+        assert!(plugins.raishot_error().is_some());
+        assert_eq!(plugins.catalogue().len(), 1);
+        assert_eq!(
+            plugins.catalogue()[0].reference,
+            PluginActionRef::inspector()
+        );
 
         // 删除自定义清单恢复内置目录，原引用仍保留且明确报告缺失动作。
         std::fs::remove_file(path).unwrap();
         plugins.refresh();
-        assert_eq!(plugins.catalogue().unwrap().len(), 1);
+        assert_eq!(plugins.catalogue().len(), 2);
         assert!(matches!(
             plugins.availability(&catalogue[1].reference),
             Err(PluginError::ActionMissing(_))
@@ -956,8 +1071,8 @@ mod tests {
         let path = external_manifest(&directory, "{broken");
         let mut loaded = Plugins::load(&config_path).unwrap();
         assert!(matches!(
-            loaded.catalogue(),
-            Err(PluginError::InvalidManifest(_))
+            loaded.raishot_error(),
+            Some(PluginError::InvalidManifest(_))
         ));
         assert!(matches!(
             loaded.availability(&PluginActionRef::raishot_capture()),
@@ -977,8 +1092,8 @@ mod tests {
         .unwrap();
         loaded.refresh();
         assert!(matches!(
-            loaded.catalogue(),
-            Err(PluginError::IncompatibleVersion)
+            loaded.raishot_error(),
+            Some(PluginError::IncompatibleVersion)
         ));
         std::fs::write(&path, RAISHOT_MANIFEST).unwrap();
         loaded.refresh();
@@ -1060,6 +1175,64 @@ mod tests {
             ));
         }
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn inspector_contract_is_independent_and_disabled_without_explicit_enable() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("bindings.json");
+        let mut plugins = Plugins::default();
+        plugins.configure_legacy_enabled(true);
+        plugins.save(&config).unwrap();
+        let old_settings = std::fs::read_to_string(root.path().join("plugins.json")).unwrap();
+        assert!(!old_settings.contains("clipboardInspectorEnabled"));
+        let loaded = Plugins::load(&config).unwrap();
+        let mut reference = PluginActionRef::inspector();
+        assert_eq!(reference.plugin_id, "clipboard-inspector");
+        assert_eq!(reference.action_id, "open");
+        assert_eq!(loaded.availability(&reference), Err(PluginError::Disabled));
+        assert_eq!(
+            loaded.resolve(&reference).unwrap_err(),
+            PluginError::Disabled
+        );
+        assert_eq!(
+            loaded.concurrency_group(&reference).as_deref(),
+            Some("clipboard-inspector/open")
+        );
+        let trigger = loaded.default_trigger(&reference, 7).unwrap();
+        assert_eq!(trigger.id, 7);
+        assert_eq!(trigger.held, [Button::Key(0xa2), Button::Key(0xa4)]);
+        assert_eq!(trigger.activation, Activation::Press(Button::Key(0x49)));
+        assert_eq!(
+            loaded.definition(&reference).unwrap().1.runner.completion,
+            ProcessCompletion::ProcessStarted
+        );
+        reference
+            .parameters
+            .insert("path".into(), "other.exe".into());
+        assert!(matches!(
+            loaded.resolve(&reference),
+            Err(PluginError::InvalidParameters(_))
+        ));
+        assert!(
+            PluginManifest::decode(include_str!("../plugins/clipboard-inspector.json")).is_err()
+        );
+        assert!(PluginManifest::decode(
+            &RAISHOT_MANIFEST.replace("process_exit", "process_started")
+        )
+        .is_err());
+        plugins.settings.inspector_enabled = true;
+        plugins.save(&config).unwrap();
+        assert!(loaded.set_inspector_enabled(&config, false).is_err());
+        let latest = Plugins::load(&config).unwrap();
+        assert!(latest.inspector_enabled());
+        let disabled = latest.set_inspector_enabled(&config, false).unwrap();
+        assert!(!disabled.inspector_enabled());
+        assert!(disabled.legacy_enabled());
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("plugins.json")).unwrap(),
+            old_settings
+        );
     }
 
     #[test]

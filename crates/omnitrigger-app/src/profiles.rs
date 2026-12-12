@@ -3352,7 +3352,6 @@ mod tests {
             crate::plugins::Plugins::load(&copied.join("bindings.json"))
                 .unwrap()
                 .catalogue()
-                .unwrap()
         };
         assert!(catalogue()
             .iter()
@@ -3374,7 +3373,16 @@ mod tests {
         copy_data(&copied, &restore, DataCopy::Backup).unwrap();
         std::fs::write(copied.join(RAISHOT_MANIFEST_PATH), "before restore").unwrap();
         copy_data(&restore, &copied, DataCopy::Backup).unwrap();
-        assert_eq!(catalogue().len(), 2);
+        let restored = catalogue();
+        let actions = restored
+            .iter()
+            .filter(|action| action.reference.plugin_id == "raishot")
+            .map(|action| action.reference.action_id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(actions, ["capture", "custom-capture"]);
+        assert!(restored
+            .iter()
+            .any(|action| action.reference == crate::plugins::PluginActionRef::inspector()));
         std::fs::remove_dir_all(root).unwrap();
     }
 

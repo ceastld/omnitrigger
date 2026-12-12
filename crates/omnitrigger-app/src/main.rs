@@ -541,6 +541,9 @@ fn action_detail(action: &ActionSpec) -> String {
         ActionSpec::Plugin(reference) if reference.plugin_id == "raishot" => {
             "RaiShot · 插件动作".into()
         }
+        ActionSpec::Plugin(reference) if reference.plugin_id == plugin_install::INSPECTOR.id => {
+            "剪贴板查看器 · 插件动作".into()
+        }
         ActionSpec::Plugin(reference) => format!(
             "{} / {} · 插件动作",
             reference.plugin_id, reference.action_id
@@ -696,6 +699,9 @@ fn action_look(action: &ActionSpec) -> (Icon, u32) {
         ActionSpec::Browser(_) => (Icon::Browser, theme::ACCENT_2),
         ActionSpec::External(_) => (Icon::Terminal, theme::RECORD),
         ActionSpec::Command(_) => (Icon::Terminal, theme::RECORD),
+        ActionSpec::Plugin(reference) if reference.plugin_id == plugin_install::INSPECTOR.id => {
+            (Icon::Clipboard, theme::ACCENT_2)
+        }
         ActionSpec::Plugin(_) => (Icon::Capture, theme::PINK),
     }
 }
@@ -863,6 +869,8 @@ struct Workspace {
     drag_wheel_session: Option<DragWheelSession>,
     install_events: Option<Receiver<plugin_install::InstallEvent>>,
     raishot_install_origin: Option<Plugins>,
+    inspector_installing: bool,
+    inspector_status: Option<String>,
     install_status: Option<String>,
     legacy_gate: legacy_load_gate::LegacyLoadGate,
     legacy_source: Option<std::sync::Arc<dyn legacy_plugin_work::LegacyArtifactSource>>,
@@ -1385,6 +1393,8 @@ impl Workspace {
             drag_wheel_session: None,
             install_events: None,
             raishot_install_origin: None,
+            inspector_installing: false,
+            inspector_status: None,
             install_status: relocated,
             legacy_gate: Default::default(),
             legacy_source,
@@ -1765,7 +1775,7 @@ impl Workspace {
                                         .map_err(|error| error.to_string())
                                 })
                         };
-                        let saved = self.apply_raishot_settings(result, true, cx);
+                        let saved = self.apply_plugin_settings(result, "RaiShot", true, cx);
                         self.install_status = Some(if !saved {
                             "运行文件已就绪，插件设置保存失败；处理错误后重试启用。".into()
                         } else if downloaded {
@@ -1775,6 +1785,16 @@ impl Workspace {
                         } else {
                             format!("已接入本机的 RaiShot {version}，无需下载。")
                         });
+                        finished = true;
+                    }
+                    Ok(plugin_install::InstallEvent::InspectorPrepared(result)) => {
+                        self.inspector_installing = false;
+                        match result {
+                            Ok(()) => self.save_inspector_settings(true, cx),
+                            Err(error) => {
+                                self.inspector_status = Some(format!("安装失败：{error}"))
+                            }
+                        }
                         finished = true;
                     }
                     Ok(plugin_install::InstallEvent::LegacyInstallProgress(message)) => {
@@ -1802,7 +1822,11 @@ impl Workspace {
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
                         if !finished {
-                            if self.legacy_installing {
+                            if self.inspector_installing {
+                                self.inspector_installing = false;
+                                self.inspector_status = Some("安装线程已结束，请重新启用。".into());
+                                changed = true;
+                            } else if self.legacy_installing {
                                 self.finish_legacy_install(
                                     Err(omnitrigger_actions::ActionError::new(
                                         "legacy_install_worker_disconnected",
@@ -1998,7 +2022,9 @@ impl Workspace {
             let (text, failed) = match event.outcome {
                 ExecutionOutcome::ShortcutSent => ("已发送快捷键".into(), false),
                 ExecutionOutcome::WindowApplied => ("已提交窗口操作".into(), false),
-                ExecutionOutcome::Started { pid } => (format!("已启动进程（PID {pid}）"), false),
+                ExecutionOutcome::Started { pid } | ExecutionOutcome::Launched { pid } => {
+                    (format!("已启动进程（PID {pid}）"), false)
+                }
                 ExecutionOutcome::Finished { code, success } => (
                     format!(
                         "进程{}退出（{}）",
@@ -3635,16 +3661,11 @@ impl Workspace {
                         .resolve(&reference)
                         .map_err(|error| format!("{}（{}）", error, error.code()))
                         .and_then(|resolved| {
-                            self.executor
-                                .submit_group(id, resolved.command, Some(resolved.group))
-                                .map(|()| {
-                                    format!(
-                                        "{} / {} · 适配 {} · 等待启动",
-                                        reference.plugin_id,
-                                        reference.action_id,
-                                        resolved.plugin_version
-                                    )
-                                })
+                            let text = format!(
+                                "{} / {} · 适配 {} · 等待启动",
+                                reference.plugin_id, reference.action_id, resolved.plugin_version
+                            );
+                            self.executor.submit_plugin(id, resolved).map(|()| text)
                         })
                 };
                 match result {
@@ -4381,12 +4402,13 @@ impl Workspace {
             Plugins::set_raishot_enabled(&settings::path(), enabled)
                 .map_err(|error| error.to_string())
         };
-        self.apply_raishot_settings(result, enabled, cx)
+        self.apply_plugin_settings(result, "RaiShot", enabled, cx)
     }
 
-    fn apply_raishot_settings(
+    fn apply_plugin_settings(
         &mut self,
         result: Result<Plugins, String>,
+        name: &str,
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -4402,18 +4424,22 @@ impl Workspace {
         self.sync_bindings();
         self.refresh_panel(cx);
         self.status = if enabled {
-            "RaiShot 插件已启用，所有插件动作已就绪。"
+            format!("{name} 已启用。")
         } else {
-            "RaiShot 插件已停用，绑定配置已保留。"
-        }
-        .into();
+            format!("{name} 已停用，绑定配置已保留。")
+        };
         cx.notify();
         true
     }
 
     fn refresh_plugins(&mut self, cx: &mut Context<Self>) {
-        if self.install_events.is_some() || self.executor.is_plugin_running("raishot") {
-            self.error = Some("请等待 RaiShot 当前任务结束后再刷新插件。".into());
+        if self.install_events.is_some()
+            || self.executor.is_plugin_running("raishot")
+            || self
+                .executor
+                .is_plugin_running(plugin_install::INSPECTOR.id)
+        {
+            self.error = Some("请等待当前任务结束后再刷新插件。".into());
             cx.notify();
             return;
         }
@@ -4425,6 +4451,7 @@ impl Workspace {
             Err(error) => self.plugin_settings_error = Some(error.to_string()),
         }
         self.plugins.refresh();
+        self.inspector_status = None;
         if let Some(message) = relocate_raishot(&mut self.plugins) {
             self.install_status = Some(message);
         }
@@ -4437,6 +4464,49 @@ impl Workspace {
         self.refresh_panel(cx);
         self.status = "已刷新插件状态。".into();
         cx.notify();
+    }
+
+    fn install_inspector(&mut self, cx: &mut Context<Self>) {
+        if self.install_events.is_some()
+            || self.plugin_settings_error.is_some()
+            || self
+                .executor
+                .is_plugin_running(plugin_install::INSPECTOR.id)
+        {
+            return;
+        }
+        self.error = None;
+        self.inspector_status = None;
+        match plugin_install::start_inspector() {
+            Ok(events) => {
+                self.inspector_installing = true;
+                self.install_events = Some(events);
+            }
+            Err(error) => self.inspector_status = Some(error),
+        }
+        cx.notify();
+    }
+
+    fn save_inspector_settings(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let result = if self
+            .executor
+            .is_plugin_running(plugin_install::INSPECTOR.id)
+            || self.executor.is_plugin_running("raishot")
+        {
+            Err("请等待插件动作结束后重试。".to_string())
+        } else {
+            self.plugins
+                .set_inspector_enabled(&settings::path(), enabled)
+                .map_err(|error| error.to_string())
+        };
+        self.inspector_status = None;
+        self.apply_plugin_settings(result, "剪贴板查看器", enabled, cx);
+    }
+
+    fn open_inspector(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.draft_id(None) {
+            self.dispatch_action(id, ActionSpec::Plugin(PluginActionRef::inspector()), cx);
+        }
     }
 
     fn install_raishot(&mut self, cx: &mut Context<Self>) {
