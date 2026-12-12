@@ -8,6 +8,7 @@
 
 | 依赖 | 用途 | 许可证声明 |
 | --- | --- | --- |
+| [alinko-updater](https://github.com/ceastld/alinko-updater) | 桌面更新校验和安装 | MIT，Copyright (c) 2026 alinko-updater contributors，见 [许可全文](https://github.com/ceastld/alinko-updater/blob/5f5789fd187f022975c0b80f42f665969b909da5/LICENSE) |
 | GPUI | Windows 桌面界面 | Apache-2.0 |
 | image | 界面显示本机进程图标，复用 GPUI 已锁定的 0.25.10 | MIT OR Apache-2.0 |
 | windows | Windows API 绑定 | MIT OR Apache-2.0 |

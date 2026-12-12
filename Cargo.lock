@@ -48,6 +48,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "alinko-updater"
+version = "0.1.0"
+source = "git+https://github.com/ceastld/alinko-updater?rev=5f5789fd187f022975c0b80f42f665969b909da5#5f5789fd187f022975c0b80f42f665969b909da5"
+dependencies = [
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "ureq",
+ "zip",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3213,6 +3226,7 @@ dependencies = [
 name = "omnitrigger-app"
 version = "0.3.3"
 dependencies = [
+ "alinko-updater",
  "base64",
  "chrono",
  "embed-resource",

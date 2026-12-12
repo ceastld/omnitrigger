@@ -14,6 +14,7 @@ name = "omnitrigger"
 path = "src/main.rs"
 
 [dependencies]
+alinko-updater = { git = "https://github.com/ceastld/alinko-updater", rev = "5f5789fd187f022975c0b80f42f665969b909da5", features = ["desktop"] }
 omnitrigger-core = { path = "../omnitrigger-core" }
 omnitrigger-actions = { path = "../omnitrigger-actions" }
 omnitrigger-windows = { path = "../omnitrigger-windows" }

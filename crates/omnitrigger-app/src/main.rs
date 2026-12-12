@@ -6495,6 +6495,9 @@ fn reject_cli_arguments(message: &str) -> ! {
 const BUILD_LABEL: &str = env!("OMNITRIGGER_BUILD_LABEL");
 
 fn main() {
+    if alinko_updater::desktop::run_helper(alinko_updater::Product::OmniTrigger) {
+        return;
+    }
     let mut arguments: Vec<_> = std::env::args().collect();
     // 查询程序信息无需访问配置档，也不应唤回托盘中的窗口。
     if arguments
