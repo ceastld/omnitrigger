@@ -222,7 +222,7 @@ impl Workspace {
                     let actions = this.plugins.catalogue();
                     if let Some(action) = actions
                         .iter()
-                        .find(|a| this.plugins.availability(&a.reference).is_ok())
+                        .find(|a| this.action_available(&ActionSpec::Plugin(a.reference.clone())))
                         .or(actions.first())
                     {
                         this.load_action(ActionSpec::Plugin(action.reference.clone()), cx);

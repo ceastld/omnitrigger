@@ -1,9 +1,10 @@
-//! 插件依赖的后台边界。下载和解包不执行程序，各插件共享同一个安装作业槽。
+//! 插件依赖的后台边界。各插件共享一个安装作业槽，EaClip 校验通过后还会连接宿主。
 #[path = "portable_plugin.rs"]
 mod portable;
 pub(crate) use portable::INSPECTOR;
 #[path = "plugin_discovery.rs"]
 mod discovery;
+pub(crate) use discovery::local_install_path;
 #[path = "legacy_package_install.rs"]
 mod legacy_package_install;
 pub(crate) use legacy_package_install::{
@@ -45,6 +46,8 @@ pub enum InstallEvent {
     },
     Failed(String),
     InspectorPrepared(Result<(), String>),
+    EaClipProgress(String),
+    EaClipPrepared(Result<crate::eaclip::Prepared, String>),
     LegacyFinished(Box<crate::legacy_plugin_work::LegacyFinished>),
     LegacyInstalled(
         Result<
@@ -130,6 +133,17 @@ pub(crate) fn start_inspector() -> Result<Receiver<InstallEvent>, String> {
     start_worker(move |events| {
         let result = INSPECTOR.prepare();
         let _ = events.send(InstallEvent::InspectorPrepared(result));
+    })
+}
+
+pub(crate) fn start_eaclip(
+    operation: crate::eaclip::Operation,
+) -> Result<Receiver<InstallEvent>, String> {
+    start_worker(move |events| {
+        let result = crate::eaclip::prepare(operation, |message| {
+            let _ = events.try_send(InstallEvent::EaClipProgress(message));
+        });
+        let _ = events.send(InstallEvent::EaClipPrepared(result));
     })
 }
 
@@ -574,6 +588,8 @@ exit $LASTEXITCODE
                 .unwrap()
             {
                 InstallEvent::InspectorPrepared(_)
+                | InstallEvent::EaClipProgress(_)
+                | InstallEvent::EaClipPrepared(_)
                 | InstallEvent::LegacyFinished(_)
                 | InstallEvent::LegacyInstalled(_)
                 | InstallEvent::LegacyInstallProgress(_) => {

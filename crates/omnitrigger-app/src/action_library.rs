@@ -154,6 +154,7 @@ impl Workspace {
         let inspector = reference.plugin_id == INSPECTOR.id;
         let (glyph, tint) = crate::action_look(&ActionSpec::Plugin(reference.clone()));
         let reason = self.action_unavailable_reason(&ActionSpec::Plugin(reference.clone()));
+        let eaclip = reference.plugin_id == crate::eaclip::ID;
         let ready = reason.is_none();
         let count = self.triggers.bindings().iter().filter(|binding| matches!(&binding.action,
             ActionSpec::Plugin(existing) if existing.plugin_id == reference.plugin_id && existing.action_id == reference.action_id)).count();
@@ -194,7 +195,11 @@ impl Workspace {
                 div()
                     .text_size(px(13.))
                     .text_color(rgb(theme::TEXT_MUTED))
-                    .child(action.description),
+                    .child(if eaclip && self.test_data {
+                        "测试档只操作本档文本历史，不连接日常 EaClip。".to_string()
+                    } else {
+                        action.description
+                    }),
             )
             .when_some(reason.filter(|_| !inspector || self.plugin_settings_error.is_some()), |el, reason| {
                 el.child(
@@ -226,6 +231,15 @@ impl Workspace {
                     .child(div().flex_1())
                     .when(inspector, |el| {
                         el.child(self.inspector_button(ready, cx))
+                    })
+                    .when(eaclip && ready, |el| {
+                        let run = reference.clone();
+                        el.child(small(button(
+                            ("run-eaclip", index),
+                            "运行",
+                            Tone::Secondary,
+                            !self.recording && !self.executor.is_plugin_running(crate::eaclip::ID),
+                        )).on_click(cx.listener(move |this, _, _, cx| this.run_eaclip(run.clone(), cx))))
                     })
                     .child(
                         icon_button(
@@ -539,9 +553,16 @@ impl Workspace {
             ))
             .children(self.render_banner(cx))
             .child(self.render_browser_connector(cx))
+            .child(self.eaclip_card(cx))
             .child(raishot)
             .child(inspector)
-            .child(legacy)
+            .when(
+                self.legacy_source.is_some()
+                    || legacy_enabled
+                    || self.legacy_installing
+                    || self.legacy_status.is_some(),
+                |el| el.child(legacy),
+            )
             .child(packages);
         div()
             .id("extensions")

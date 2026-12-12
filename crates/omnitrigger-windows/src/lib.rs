@@ -153,6 +153,10 @@ mod process_paths;
 #[cfg(windows)]
 pub use process_paths::{documents_dir, running_process_names, running_process_paths};
 #[cfg(windows)]
+mod local_listener;
+#[cfg(windows)]
+pub use local_listener::{allow_host_foreground, local_listener_owner};
+#[cfg(windows)]
 mod process_icons;
 #[cfg(windows)]
 pub use process_icons::{running_process_icons, PROCESS_ICON_SIZE};

@@ -37,6 +37,7 @@ mod desktop_host;
 mod desktop_key_smoke;
 #[cfg(test)]
 mod desktop_text_smoke;
+mod eaclip;
 mod event_bridge;
 mod execution;
 mod explorer_context_helper;
@@ -538,6 +539,9 @@ fn action_detail(action: &ActionSpec) -> String {
                 .unwrap_or(&command.program);
             format!("运行程序 · {program}")
         }
+        ActionSpec::Plugin(reference) if reference.plugin_id == eaclip::ID => {
+            "EaClip · 插件动作".into()
+        }
         ActionSpec::Plugin(reference) if reference.plugin_id == "raishot" => {
             "RaiShot · 插件动作".into()
         }
@@ -702,6 +706,14 @@ fn action_look(action: &ActionSpec) -> (Icon, u32) {
         ActionSpec::Plugin(reference) if reference.plugin_id == plugin_install::INSPECTOR.id => {
             (Icon::Clipboard, theme::ACCENT_2)
         }
+        ActionSpec::Plugin(reference) if reference.plugin_id == eaclip::ID => (
+            if reference.action_id == eaclip::Verb::SearchToggle.id() {
+                Icon::Search
+            } else {
+                Icon::Clipboard
+            },
+            theme::ACCENT,
+        ),
         ActionSpec::Plugin(_) => (Icon::Capture, theme::PINK),
     }
 }
@@ -871,6 +883,11 @@ struct Workspace {
     raishot_install_origin: Option<Plugins>,
     inspector_installing: bool,
     inspector_status: Option<String>,
+    eaclip_busy: bool,
+    eaclip_changing: bool,
+    quit_after_eaclip: bool,
+    eaclip_status: Option<String>,
+    eaclip_update: Option<semver::Version>,
     install_status: Option<String>,
     legacy_gate: legacy_load_gate::LegacyLoadGate,
     legacy_source: Option<std::sync::Arc<dyn legacy_plugin_work::LegacyArtifactSource>>,
@@ -1395,6 +1412,11 @@ impl Workspace {
             raishot_install_origin: None,
             inspector_installing: false,
             inspector_status: None,
+            eaclip_busy: false,
+            eaclip_changing: false,
+            quit_after_eaclip: false,
+            eaclip_status: None,
+            eaclip_update: None,
             install_status: relocated,
             legacy_gate: Default::default(),
             legacy_source,
@@ -1787,6 +1809,14 @@ impl Workspace {
                         });
                         finished = true;
                     }
+                    Ok(plugin_install::InstallEvent::EaClipProgress(message)) => {
+                        self.eaclip_status = Some(message);
+                    }
+                    Ok(plugin_install::InstallEvent::EaClipPrepared(result)) => {
+                        self.eaclip_busy = false;
+                        self.finish_eaclip(result, cx);
+                        finished = true;
+                    }
                     Ok(plugin_install::InstallEvent::InspectorPrepared(result)) => {
                         self.inspector_installing = false;
                         match result {
@@ -1822,7 +1852,14 @@ impl Workspace {
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
                         if !finished {
-                            if self.inspector_installing {
+                            if self.eaclip_busy {
+                                self.eaclip_busy = false;
+                                self.finish_eaclip(
+                                    Err("安装线程已结束，未确认 EaClip 状态。".into()),
+                                    cx,
+                                );
+                                changed = true;
+                            } else if self.inspector_installing {
                                 self.inspector_installing = false;
                                 self.inspector_status = Some("安装线程已结束，请重新启用。".into());
                                 changed = true;
@@ -1851,6 +1888,10 @@ impl Workspace {
                 self.install_events = Some(events);
             } else {
                 self.raishot_install_origin = None;
+                if std::mem::take(&mut self.quit_after_eaclip) {
+                    self.request_legacy_close(cx);
+                    return;
+                }
             }
         }
         changed |= self.poll_browser_connector(cx);
@@ -2020,6 +2061,12 @@ impl Workspace {
                 &event,
             );
             let (text, failed) = match event.outcome {
+                ExecutionOutcome::HostReply(Ok(())) => ("EaClip 已接受窗口命令。".into(), false),
+                ExecutionOutcome::HostReply(Err(message)) => {
+                    self.plugins.refresh_availability();
+                    self.sync_bindings();
+                    (message, true)
+                }
                 ExecutionOutcome::ShortcutSent => ("已发送快捷键".into(), false),
                 ExecutionOutcome::WindowApplied => ("已提交窗口操作".into(), false),
                 ExecutionOutcome::Started { pid } | ExecutionOutcome::Launched { pid } => {
@@ -2373,10 +2420,8 @@ impl Workspace {
             ActionSpec::ShowWheel(_)
             | ActionSpec::External(_)
             | ActionSpec::Invoke(_)
-            | ActionSpec::Browser(_) => self.action_unavailable_reason(action).is_none(),
-            ActionSpec::Plugin(reference) => {
-                self.plugin_settings_error.is_none() && self.plugins.availability(reference).is_ok()
-            }
+            | ActionSpec::Browser(_)
+            | ActionSpec::Plugin(_) => self.action_unavailable_reason(action).is_none(),
             _ => true,
         }
     }
@@ -2425,6 +2470,9 @@ impl Workspace {
                 .then(|| format!("轮盘“{}”不存在，请重新选择轮盘。", reference.wheel_id))
             }),
             ActionSpec::Plugin(reference) => self.plugin_settings_error.clone().or_else(|| {
+                if reference.plugin_id == eaclip::ID {
+                    return self.eaclip_verb(reference).err();
+                }
                 self.plugins
                     .availability(reference)
                     .err()
@@ -3653,6 +3701,9 @@ impl Workspace {
                 }
                 cx.notify();
             }
+            ActionSpec::Plugin(reference) if reference.plugin_id == eaclip::ID => {
+                self.dispatch_eaclip(id, &reference, target, cx);
+            }
             ActionSpec::Plugin(reference) => {
                 let result = if let Some(error) = &self.plugin_settings_error {
                     Err(error.clone())
@@ -4452,6 +4503,8 @@ impl Workspace {
         }
         self.plugins.refresh();
         self.inspector_status = None;
+        self.eaclip_status = None;
+        self.eaclip_update = None;
         if let Some(message) = relocate_raishot(&mut self.plugins) {
             self.install_status = Some(message);
         }

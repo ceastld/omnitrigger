@@ -1,4 +1,5 @@
 //! 声明式插件目录、本机设置与调用解析。所有文件访问均在输入 Hook 之外。
+use crate::eaclip::{self, Verb};
 use crate::execution::CommandAction;
 use crate::plugin_install::INSPECTOR;
 use omnitrigger_core::{Activation, Button, Engine, MouseButton, TriggerSpec, WheelDirection};
@@ -11,6 +12,10 @@ use std::{
 };
 
 const RAISHOT_MANIFEST: &str = include_str!("../plugins/raishot.json");
+static EACLIP_MANIFEST: std::sync::LazyLock<PluginManifest> = std::sync::LazyLock::new(|| {
+    PluginManifest::decode_for(include_str!("../plugins/eaclip.json"), eaclip::ID)
+        .expect("内置 EaClip 清单必须有效")
+});
 static INSPECTOR_MANIFEST: std::sync::LazyLock<PluginManifest> = std::sync::LazyLock::new(|| {
     PluginManifest::decode_for(
         include_str!("../plugins/clipboard-inspector.json"),
@@ -32,6 +37,14 @@ pub struct PluginActionRef {
 }
 
 impl PluginActionRef {
+    pub fn eaclip(verb: Verb) -> Self {
+        let action = EACLIP_MANIFEST
+            .actions
+            .iter()
+            .find(|a| a.id == verb.id())
+            .expect("EaClip 动作已声明");
+        EACLIP_MANIFEST.reference(action)
+    }
     pub fn inspector() -> Self {
         INSPECTOR_MANIFEST.reference(&INSPECTOR_MANIFEST.actions[0])
     }
@@ -85,6 +98,7 @@ pub enum PluginError {
     InvalidPath(String),
     ProgramMissing(String),
     InspectorUnavailable(String),
+    EaClipUnavailable(String),
     ActionMissing(String),
     IncompatibleVersion,
     InvalidParameters(String),
@@ -102,6 +116,7 @@ impl PluginError {
             Self::InvalidPath(_) => "invalid_path",
             Self::ProgramMissing(_) => "program_missing",
             Self::InspectorUnavailable(_) => "inspector_unavailable",
+            Self::EaClipUnavailable(_) => "eaclip_unavailable",
             Self::ActionMissing(_) => "action_missing",
             Self::IncompatibleVersion => "incompatible_version",
             Self::InvalidParameters(_) => "invalid_parameters",
@@ -117,6 +132,7 @@ impl fmt::Display for PluginError {
             Self::InvalidReference => formatter.write_str("插件动作引用格式有误。"),
             Self::PluginMissing(id) => write!(formatter, "插件 {id} 不可用，请安装对应适配。"),
             Self::Disabled => formatter.write_str("插件尚未启用，请在“扩展”页启用。"),
+            Self::EaClipUnavailable(reason) => write!(formatter, "EaClip 不可用，{reason}"),
             Self::InspectorUnavailable(reason) => {
                 write!(formatter, "剪贴板查看器不可用，{reason}请重新启用。")
             }
@@ -165,6 +181,7 @@ pub struct Plugins {
     manifest: Result<PluginManifest, PluginError>,
     available: Result<(), PluginError>,
     inspector_available: Result<(), PluginError>,
+    eaclip_version: Result<semver::Version, PluginError>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -178,6 +195,12 @@ struct PluginSettings {
         skip_serializing_if = "std::ops::Not::not"
     )]
     inspector_enabled: bool,
+    #[serde(
+        default,
+        rename = "eaclipEnabled",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    eaclip_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     legacy: Option<LegacySettings>,
 }
@@ -203,6 +226,7 @@ impl Default for Plugins {
             settings: PluginSettings {
                 version: 1,
                 inspector_enabled: false,
+                eaclip_enabled: false,
                 legacy: None,
                 raishot: RaiShotSettings {
                     enabled: true,
@@ -213,6 +237,7 @@ impl Default for Plugins {
             manifest: PluginManifest::decode(RAISHOT_MANIFEST),
             available: Err(PluginError::PathNotConfigured),
             inspector_available: Err(PluginError::Disabled),
+            eaclip_version: Err(PluginError::Disabled),
         };
         plugins.refresh();
         plugins
@@ -340,6 +365,39 @@ impl Plugins {
             .manifest_sha256 = Some(digest);
     }
 
+    pub fn eaclip_enabled(&self) -> bool {
+        self.settings.eaclip_enabled
+    }
+
+    pub fn eaclip_version(&self) -> Option<&semver::Version> {
+        self.eaclip_version.as_ref().ok()
+    }
+
+    pub fn set_eaclip_enabled(
+        &self,
+        config: &Path,
+        enabled: bool,
+        prepared: Option<&semver::Version>,
+    ) -> Result<Self, PluginError> {
+        Self::edit_settings(config, |latest| {
+            if self.eaclip_enabled() != latest.eaclip_enabled() {
+                return Err(PluginError::Settings(
+                    "EaClip 启用状态已改变，请刷新后重试。".into(),
+                ));
+            }
+            latest.settings.eaclip_enabled = enabled;
+            latest.refresh_availability();
+            if let Some(version) = prepared {
+                if latest.eaclip_version.as_ref().map_err(Clone::clone)? != version {
+                    return Err(PluginError::Settings(
+                        "EaClip 安装版本已改变，请重新启用。".into(),
+                    ));
+                }
+            }
+            Ok(())
+        })
+    }
+
     pub fn inspector_enabled(&self) -> bool {
         self.settings.inspector_enabled
     }
@@ -422,6 +480,11 @@ impl Plugins {
 
     /// 程序启动失败时仅重查当前适配快照，避免运行中的其他动作切换清单。
     pub fn refresh_availability(&mut self) {
+        self.eaclip_version = if self.eaclip_enabled() {
+            eaclip::installed().map_err(PluginError::EaClipUnavailable)
+        } else {
+            Err(PluginError::Disabled)
+        };
         self.inspector_available = self.inspector_program().map(drop);
         self.available = self.manifest.as_ref().map_err(Clone::clone).and_then(|_| {
             if !self.settings.raishot.enabled {
@@ -449,6 +512,7 @@ impl Plugins {
         self.manifest
             .iter()
             .chain(std::iter::once(&*INSPECTOR_MANIFEST))
+            .chain(std::iter::once(&*EACLIP_MANIFEST))
             .flat_map(|manifest| {
                 manifest
                     .actions
@@ -469,12 +533,33 @@ impl Plugins {
     }
 
     pub fn availability(&self, reference: &PluginActionRef) -> Result<(), PluginError> {
+        if reference.plugin_id == eaclip::ID {
+            return self.eaclip_verb(reference, false).map(drop);
+        }
         self.definition(reference)?;
         if reference.plugin_id == INSPECTOR.id {
             self.inspector_available.clone()
         } else {
             self.available.clone()
         }
+    }
+
+    pub fn eaclip_verb(
+        &self,
+        reference: &PluginActionRef,
+        test_data: bool,
+    ) -> Result<Verb, PluginError> {
+        let (_, action) = self.definition(reference)?;
+        let Runner::EaClip { verb } = action.runner else {
+            return Err(PluginError::InvalidReference);
+        };
+        if !self.eaclip_enabled() {
+            return Err(PluginError::Disabled);
+        }
+        if !test_data {
+            self.eaclip_version.as_ref().map_err(Clone::clone)?;
+        }
+        Ok(verb)
     }
 
     pub fn concurrency_group(&self, reference: &PluginActionRef) -> Option<String> {
@@ -502,6 +587,9 @@ impl Plugins {
         reference: &PluginActionRef,
     ) -> Result<ResolvedPluginAction, PluginError> {
         let (manifest, action) = self.definition(reference)?;
+        let Runner::Process(runner) = &action.runner else {
+            return Err(PluginError::InvalidReference);
+        };
         let program = if manifest.id == INSPECTOR.id {
             self.inspector_program()?
                 .into_os_string()
@@ -521,8 +609,7 @@ impl Plugins {
                 .parent()
                 .map(|path| path.to_string_lossy().into_owned()),
             program,
-            args: action
-                .runner
+            args: runner
                 .args
                 .iter()
                 .map(|argument| argument.literal.clone())
@@ -531,7 +618,7 @@ impl Plugins {
         command.validate().map_err(PluginError::InvalidParameters)?;
         Ok(ResolvedPluginAction {
             command,
-            completion: action.runner.completion,
+            completion: runner.completion,
             group: format!("{}/{}", manifest.id, action.concurrency.group),
             plugin_version: manifest.version.clone(),
         })
@@ -545,6 +632,7 @@ impl Plugins {
         let manifest = match reference.plugin_id.as_str() {
             "raishot" => self.manifest.as_ref().map_err(Clone::clone)?,
             id if id == INSPECTOR.id => &*INSPECTOR_MANIFEST,
+            eaclip::ID => &*EACLIP_MANIFEST,
             _ => return Err(PluginError::PluginMissing(reference.plugin_id.clone())),
         };
         let action = manifest
@@ -739,15 +827,24 @@ struct ActionDefinition {
     description: String,
     parameters: Vec<serde_json::Value>,
     default_trigger: DefaultTrigger,
-    runner: ProcessRunner,
+    runner: Runner,
     concurrency: Concurrency,
     effects: Vec<String>,
 }
 
 #[derive(Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Runner {
+    Process(ProcessRunner),
+    #[serde(rename = "eaclip")]
+    EaClip {
+        verb: Verb,
+    },
+}
+
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ProcessRunner {
-    kind: String,
     program: SettingReference,
     args: Vec<LiteralArgument>,
     working_directory: ParentReference,
@@ -890,7 +987,7 @@ impl PluginManifest {
                 "清单身份或描述不符，需提供 1 到 128 个动作。".into(),
             ));
         }
-        let (program, completion) = match manifest.settings.as_slice() {
+        let process = match manifest.settings.as_slice() {
             [setting]
                 if expected_id == "raishot"
                     && setting.key == "cliPath"
@@ -898,11 +995,12 @@ impl PluginManifest {
                     && setting.required
                     && !setting.title.trim().is_empty() =>
             {
-                ("cliPath", ProcessCompletion::ProcessExit)
+                Some(("cliPath", ProcessCompletion::ProcessExit))
             }
             [] if expected_id == INSPECTOR.id => {
-                ("installedProgram", ProcessCompletion::ProcessStarted)
+                Some(("installedProgram", ProcessCompletion::ProcessStarted))
             }
+            [] if expected_id == eaclip::ID && manifest.actions.len() == 2 => None,
             _ => {
                 return Err(PluginError::InvalidManifest(
                     "程序路径设置不符合适配契约。".into(),
@@ -911,6 +1009,20 @@ impl PluginManifest {
         };
         let mut action_ids = BTreeSet::new();
         for action in &manifest.actions {
+            let valid_runner = match (&action.runner, process) {
+                (Runner::Process(runner), Some((program, completion))) => {
+                    runner.program.setting == program
+                        && runner.working_directory.parent_of_setting == program
+                        && runner.completion == completion
+                        && (expected_id != INSPECTOR.id || runner.args.is_empty())
+                        && runner.args.len() <= 128
+                        && runner.args.iter().all(|arg| !arg.literal.contains('\0'))
+                }
+                (Runner::EaClip { verb }, None) => {
+                    action.id == verb.id() && action.concurrency.group == "window"
+                }
+                _ => false,
+            };
             if !valid_name(&action.id)
                 || !action_ids.insert(&action.id)
                 || action.version == 0
@@ -920,17 +1032,7 @@ impl PluginManifest {
                 || action.effects.is_empty()
                 || action.effects.len() > 16
                 || action.effects.iter().any(|effect| !valid_name(effect))
-                || action.runner.kind != "process"
-                || action.runner.program.setting != program
-                || action.runner.working_directory.parent_of_setting != program
-                || action.runner.completion != completion
-                || (expected_id == INSPECTOR.id && !action.runner.args.is_empty())
-                || action.runner.args.len() > 128
-                || action
-                    .runner
-                    .args
-                    .iter()
-                    .any(|argument| argument.literal.contains('\0'))
+                || !valid_runner
                 || !valid_name(&action.concurrency.group)
                 || action.concurrency.max_running != 1
                 || action.concurrency.on_busy != "reject"
@@ -993,7 +1095,7 @@ mod tests {
         let config_path = directory.join("bindings.json");
         let mut plugins = Plugins::load(&config_path).unwrap();
         let catalogue = plugins.catalogue();
-        assert_eq!(catalogue.len(), 3);
+        assert_eq!(catalogue.len(), 5);
         assert_eq!(catalogue[2].reference, PluginActionRef::inspector());
         assert_eq!(catalogue[0].reference, PluginActionRef::raishot_capture());
         assert_eq!(catalogue[0].plugin_name, "RaiShot");
@@ -1035,10 +1137,10 @@ mod tests {
         plugins
             .configure_raishot(executable.to_string_lossy().into_owned(), true)
             .unwrap();
-        assert_eq!(plugins.catalogue().len(), 3);
+        assert_eq!(plugins.catalogue().len(), 5);
         plugins.refresh();
         assert!(plugins.raishot_error().is_some());
-        assert_eq!(plugins.catalogue().len(), 1);
+        assert_eq!(plugins.catalogue().len(), 3);
         assert_eq!(
             plugins.catalogue()[0].reference,
             PluginActionRef::inspector()
@@ -1047,7 +1149,7 @@ mod tests {
         // 删除自定义清单恢复内置目录，原引用仍保留且明确报告缺失动作。
         std::fs::remove_file(path).unwrap();
         plugins.refresh();
-        assert_eq!(plugins.catalogue().len(), 2);
+        assert_eq!(plugins.catalogue().len(), 4);
         assert!(matches!(
             plugins.availability(&catalogue[1].reference),
             Err(PluginError::ActionMissing(_))
@@ -1178,6 +1280,57 @@ mod tests {
     }
 
     #[test]
+    fn eaclip_only_accepts_builtin_verbs_and_test_profile_stays_local() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("bindings.json");
+        let disabled = Plugins::load(&config).unwrap();
+        let mut enabled = disabled.set_eaclip_enabled(&config, true, None).unwrap();
+        enabled.eaclip_version = Err(PluginError::EaClipUnavailable("没有日常程序".into()));
+        for (verb, key) in [(Verb::ClipToggle, 81), (Verb::SearchToggle, 70)] {
+            let mut action = PluginActionRef::eaclip(verb);
+            assert_eq!(
+                disabled.eaclip_verb(&action, true),
+                Err(PluginError::Disabled)
+            );
+            assert_eq!(enabled.eaclip_verb(&action, true), Ok(verb));
+            assert!(enabled.eaclip_verb(&action, false).is_err());
+            assert!(enabled.resolve(&action).is_err());
+            assert_eq!(
+                enabled.concurrency_group(&action).as_deref(),
+                Some(eaclip::GROUP)
+            );
+            let spec = enabled.default_trigger(&action, 99).unwrap();
+            assert_eq!(spec.held, [Button::Key(20)]);
+            assert_eq!(spec.activation, Activation::Press(Button::Key(key)));
+            action.parameters.insert("line".into(), "other".into());
+            assert!(matches!(
+                enabled.eaclip_verb(&action, true),
+                Err(PluginError::InvalidParameters(_))
+            ));
+        }
+        let text = include_str!("../plugins/eaclip.json");
+        assert!(PluginManifest::decode(text).is_err());
+        assert!(
+            PluginManifest::decode_for(&text.replace("clip-toggle", "arbitrary"), eaclip::ID)
+                .is_err()
+        );
+        assert!(PluginManifest::decode_for(
+            &text.replace(
+                "\"kind\": \"eaclip\"",
+                "\"kind\": \"eaclip\", \"url\": \"external\""
+            ),
+            eaclip::ID
+        )
+        .is_err());
+        assert!(disabled.set_eaclip_enabled(&config, false, None).is_err());
+        assert!(!enabled
+            .set_eaclip_enabled(&config, false, None)
+            .unwrap()
+            .eaclip_enabled());
+        assert!(!config.exists());
+    }
+
+    #[test]
     fn inspector_contract_is_independent_and_disabled_without_explicit_enable() {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("bindings.json");
@@ -1203,10 +1356,13 @@ mod tests {
         assert_eq!(trigger.id, 7);
         assert_eq!(trigger.held, [Button::Key(0xa2), Button::Key(0xa4)]);
         assert_eq!(trigger.activation, Activation::Press(Button::Key(0x49)));
-        assert_eq!(
-            loaded.definition(&reference).unwrap().1.runner.completion,
-            ProcessCompletion::ProcessStarted
-        );
+        assert!(matches!(
+            loaded.definition(&reference).unwrap().1.runner,
+            Runner::Process(ProcessRunner {
+                completion: ProcessCompletion::ProcessStarted,
+                ..
+            })
+        ));
         reference
             .parameters
             .insert("path".into(), "other.exe".into());

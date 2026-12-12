@@ -111,6 +111,7 @@ pub struct ExecutionEvent {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ExecutionOutcome {
+    HostReply(Result<(), String>),
     ShortcutSent,
     WindowApplied,
     /// 独立 GUI 的终态只确认已创建进程，窗口是否已就绪由外部程序管理。
@@ -177,6 +178,7 @@ struct Request {
 }
 
 enum ExecutableAction {
+    EaClip(crate::eaclip::Verb, omnitrigger_windows::ScriptTarget),
     Command(CommandAction),
     Launch(CommandAction),
     GuardedCommand(CommandAction, omnitrigger_windows::ShortcutTarget),
@@ -272,6 +274,23 @@ impl CommandExecutor {
     ) -> Result<(), String> {
         command.validate()?;
         self.submit_request(id, ExecutableAction::Command(command), group)
+    }
+
+    pub fn submit_eaclip(
+        &self,
+        id: u64,
+        verb: crate::eaclip::Verb,
+        target: Option<omnitrigger_windows::ShortcutTarget>,
+    ) -> Result<(), String> {
+        let target = target
+            .map(Ok)
+            .unwrap_or_else(omnitrigger_windows::capture_shortcut_target)?;
+        let original = omnitrigger_windows::ScriptTarget::capture(target)?;
+        self.submit_request(
+            id,
+            ExecutableAction::EaClip(verb, original),
+            Some(crate::eaclip::GROUP.into()),
+        )
     }
 
     pub fn submit_plugin(
@@ -538,6 +557,7 @@ impl CommandExecutor {
         if matches!(
             event.outcome,
             ExecutionOutcome::Finished { .. }
+                | ExecutionOutcome::HostReply(_)
                 | ExecutionOutcome::Launched { .. }
                 | ExecutionOutcome::Failed { .. }
                 | ExecutionOutcome::ShortcutSent
@@ -626,6 +646,27 @@ fn run(requests: Receiver<Request>, events: SyncSender<ExecutionEvent>, stopping
                 }
             } else {
                 match request.action {
+                    ExecutableAction::EaClip(verb, target) => {
+                        // 冷启动可能等待宿主就绪；原有绑定和组配额一直保留至回执被读取。
+                        let tx = events.clone();
+                        match thread::Builder::new()
+                            .name("omnitrigger-eaclip".into())
+                            .spawn(move || {
+                                let outcome = ExecutionOutcome::HostReply(crate::eaclip::invoke(
+                                    verb, target,
+                                ));
+                                let _ = tx.send(ExecutionEvent {
+                                    id,
+                                    invocation_id,
+                                    outcome,
+                                });
+                            }) {
+                            Ok(_) => continue,
+                            Err(error) => ExecutionOutcome::Failed {
+                                message: format!("无法启动 EaClip 通信线程：{error}"),
+                            },
+                        }
+                    }
                     ExecutableAction::Shortcut(send_shortcut) => match send_shortcut() {
                         Ok(()) => ExecutionOutcome::ShortcutSent,
                         Err(message) => ExecutionOutcome::Failed { message },
@@ -808,6 +849,7 @@ mod tests {
                     if matches!(
                         event.outcome,
                         ExecutionOutcome::Finished { .. }
+                            | ExecutionOutcome::HostReply(_)
                             | ExecutionOutcome::Launched { .. }
                             | ExecutionOutcome::Failed { .. }
                             | ExecutionOutcome::ShortcutSent

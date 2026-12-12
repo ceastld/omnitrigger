@@ -93,7 +93,8 @@ impl Workspace {
     }
 
     pub(super) fn poll_update(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.test_data {
+        // EaClip 受管文件替换期间不能因本应用更新而提前退出。
+        if self.test_data || self.eaclip_changing {
             return false;
         }
         #[cfg(windows)]

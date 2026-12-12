@@ -54,6 +54,12 @@ fn require_same_loaded_key(
 impl Workspace {
     /// 正常第一次关闭：先拒新业务，保留窗口/50ms原事件泵直到准备终止和一次stop终态。
     pub(super) fn request_legacy_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.eaclip_changing {
+            self.quit_after_eaclip = true;
+            self.status = "正在等待 EaClip 完成安装，随后退出。".into();
+            cx.notify();
+            return false;
+        }
         if self.legacy_close_requested {
             return false;
         }

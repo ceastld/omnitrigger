@@ -140,6 +140,12 @@ RaiShot 截图适配描述和 OmniTrigger 安装器属于本项目代码；截�
 
 `examples/actions/raishot` 为独立的三模式消费者示例，需要显式配置本机 PowerShell 解释器；它在需要准备依赖时下载 [RaiShot v0.4.18](https://github.com/ceastld/raishot/releases/tag/v0.4.18)。该版本自身代码采用 [MIT](https://github.com/ceastld/raishot/blob/ab0cf17cd707a0e757567dc000ea9e45c0d51d4f/LICENSE)，运行库和其他组件仍受各自随包许可约束。示例保留原始 ZIP、全部程序/运行库及许可通知，并按固定发布包 SHA-256、清单和文件哈希校验；没有把外部二进制复制进本仓库，也不改变上述内置安装器的版本或行为。
 
+## 可选下载的 EaClip
+
+[EaClip](https://github.com/ceastld/eaclip) 由其项目独立发布。用户启用后，OmniTrigger 可以接入本机安装，或从发布方下载 Windows x64 便携包，保留程序、配套运行库和随包说明。更新通过已列出的 MIT 许可组件 `alinko-updater` 校验发布信息和下载摘要。
+
+本仓库和 OmniTrigger 安装器不包含 EaClip 源码、二进制或所附运行库。外部程序及其组件的版权和使用条件以[原项目说明](https://github.com/ceastld/eaclip/blob/main/THIRD_PARTY_NOTICES.md)及随包文件为准，OmniTrigger 的 MIT 许可不覆盖这些文件。
+
 ## 可选 N10 Rust 适配示例
 
 `examples/actions/n10-rust` 的清单、JavaScript 适配代码、文档和禁用配置草稿由本项目编写，按 MIT 提供，复用已有 script SDK，不新增第三方库或 Cargo/npm 依赖。

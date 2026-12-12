@@ -54,7 +54,7 @@ fn parse_version(text: &str) -> Option<Version> {
     parts.next().is_none().then_some(version)
 }
 
-pub(super) fn local_install_path(path: &Path) -> bool {
+pub(crate) fn local_install_path(path: &Path) -> bool {
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};

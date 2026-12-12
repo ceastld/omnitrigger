@@ -2,6 +2,18 @@
 
 内置进程插件包括剪贴板查看器和 RaiShot 截图，支持名称搜索、一键准备依赖、设置触发和停用。RaiShot 另支持本地多动作清单。当前绑定保存版本为 23，旧插件引用保持兼容。通用本地 JS 扩展使用独立的[动作包接口](ACTION_PACKAGES.md)。
 
+## EaClip 本机连接
+
+“扩展”页的“EaClip 剪贴板与聚合搜索”提供启用、停用和更新。动作 `eaclip / clip-toggle` 和 `eaclip / search-toggle` 使用契约版本 1。两个动作共用单并发组，调用尚未结束时拒绝重复提交。绑定只保存动作引用，不接收任意命令、服务地址或宿主参数。
+
+日常档优先连接 `%LOCALAPPDATA%\Programs\ClipHostRust\cliphost-app.exe`。宿主未运行时，先核验安装清单和文件，再用 `--background` 启动。程序只访问本机默认端口 `127.0.0.1:28965`，禁用代理和重定向。核对 Windows 会话、端口所属进程、映像路径及健康回执后，通过 `/api/host/verb` 提交固定窗口命令。触发时捕获原窗口，发出命令前再核对窗口身份。宿主接受请求后显示回执，结果未知时不重发。
+
+若提示端口被占用，请确认正在运行的是标准目录的 Windows x64 正式版。其他目录、开发宿主、自定义端口和其他 Windows 会话不自动接入。OmniTrigger 不请求提升自身权限，也不修改 EaClip 的管理员设置。宿主冷启动时仍可能按自身设置请求 Windows 授权。
+
+安装和更新使用 [EaClip 版本清单](https://update.alinko.cc/eaclip/version.json)，从指定的国内镜像或 GitHub 发布源下载便携包。校验产品、版本、地址、大小、ZIP 摘要、文件清单和各运行文件摘要。更新只替换清单内的程序文件，保留用户数据和其他文件。未确认退出时停止更新。切换后若无法连接且确认没有宿主运行，会尝试恢复原程序文件。无法确认回退时保留恢复目录并报告。
+
+测试档只使用本档文本历史和历史筛选，不能在测试档安装、连接或更新日常宿主。已保存的旧动作包和程序动作继续按原契约执行。
+
 ## 剪贴板查看器
 
 在“扩展”或“动作库”点击“启用”。准备完成后可直接点“打开”，也可点“设置触发”修改快捷键。默认草稿为 `左 Ctrl + 左 Alt + I`，保存后才注册。启用本身不会读取剪贴板。
@@ -15,7 +27,7 @@
 
 扩展页可启停已登记的 `omnitrigger.legacy` 包。启用时在后台校验文件并准备独立宿主，准备完成后开放 `clip-toggle` 和 `search-toggle` 两个 Script 动作；准备期间拒绝业务调用，不缓存或补发操作。停用先关闭动作准入，再请求宿主正常停止。退出请求已接受与进程已经退出分别表示，失败不会自动重试或强行结束进程。
 
-开发接口支持从明确的制品描述获取、校验、安装并登记宿主包，普通界面尚无可用的自动安装来源。未登记宿主时，扩展页显示“暂无安装来源”。包安装到配置同级的 `actions/legacy-host-entry/`；其中 `action.json` 声明两个动作，宿主固定为 `host/OmniTrigger.LegacyHost.exe`。`manifest.json` 使用插件的 `schema_version`、`package_version`、`architecture`、`files` 结构，逐文件记录 `path`、`bytes` 和 `sha256`。
+开发接口支持从明确的制品描述获取、校验、安装并登记旧宿主包。未登记、未启用且无诊断信息时，扩展页隐藏此开发入口。包安装到配置同级的 `actions/legacy-host-entry/`，其中 `action.json` 声明两个动作，宿主固定为 `host/OmniTrigger.LegacyHost.exe`。`manifest.json` 使用插件的 `schema_version`、`package_version`、`architecture`、`files` 结构，逐文件记录 `path`、`bytes` 和 `sha256`。
 
 本机开发者提供 UTF-8 JSON 制品描述（最多 64 KiB），再执行：
 

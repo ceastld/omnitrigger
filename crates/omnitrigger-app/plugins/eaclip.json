@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "hostApiVersion": 1,
+  "id": "eaclip",
+  "version": "1.0.0",
+  "name": "EaClip",
+  "description": "通过本机接口控制 EaClip 窗口",
+  "settings": [],
+  "actions": [
+    {
+      "id": "clip-toggle",
+      "version": 1,
+      "title": "切换剪贴板历史",
+      "description": "显示或收起 EaClip 剪贴板，保留触发时的回贴目标。",
+      "parameters": [],
+      "defaultTrigger": {
+        "held": [ { "kind": "key", "value": 20 } ],
+        "activation": { "kind": "press", "value": { "kind": "key", "value": 81 } }
+      },
+      "runner": { "kind": "eaclip", "verb": "clip-toggle" },
+      "concurrency": { "group": "window", "maxRunning": 1, "onBusy": "reject" },
+      "effects": ["clipboard_history"]
+    },
+    {
+      "id": "search-toggle",
+      "version": 1,
+      "title": "切换聚合搜索",
+      "description": "显示或收起 EaClip 聚合搜索。",
+      "parameters": [],
+      "defaultTrigger": {
+        "held": [ { "kind": "key", "value": 20 } ],
+        "activation": { "kind": "press", "value": { "kind": "key", "value": 70 } }
+      },
+      "runner": { "kind": "eaclip", "verb": "search-toggle" },
+      "concurrency": { "group": "window", "maxRunning": 1, "onBusy": "reject" },
+      "effects": ["search"]
+    }
+  ]
+}
