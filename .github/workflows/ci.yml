@@ -19,8 +19,32 @@ env:
   RUSTUP_TOOLCHAIN: 1.90.0
 
 jobs:
+  scope:
+    name: 判断脚本专项检查范围
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      skip_scripts: ${{ steps.scope.outputs.skip }}
+    steps:
+      - name: 检出当前提交及父提交
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: 验证检查范围选择
+        run: python3 -m unittest discover -s scripts -p 'test_ci_scope.py' -v
+      - name: 核对改动及上次推送的检查结果
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: python3 scripts/ci_scope.py scripts
+
   windows:
     name: Windows 检查与构建
+    needs: scope
     runs-on: windows-latest
     env:
       OMNITRIGGER_METADATA_POWERSHELL: 'C:\Program Files\PowerShell\7\pwsh.exe'
@@ -37,6 +61,7 @@ jobs:
       - name: 缓存 Cargo 依赖与构建产物
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          shared-key: windows
           workspaces: |
             . -> target
             tools/js-engine-probe -> ../../target/ci-script-engine
@@ -108,6 +133,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 验证脚本工程与真实类型检查
+        if: needs.scope.outputs.skip_scripts != 'true'
         shell: pwsh
         run: |
           Push-Location tools/script-sdk-check
@@ -160,12 +186,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 构建工程端到端检查所用的真实 QuickJS 宿主
+        if: needs.scope.outputs.skip_scripts != 'true'
         shell: pwsh
         run: |
           cargo build --locked --manifest-path tools/js-engine-probe/Cargo.toml --no-default-features --features quickjs --target-dir target/ci-script-engine
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 验证 Node 与 QuickJS 的亮度匿名部分回执 Service
+        if: needs.scope.outputs.skip_scripts != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -212,6 +240,7 @@ jobs:
           }
 
       - name: 验证 RaiShot 文件结果的正式动作服务接缝
+        if: needs.scope.outputs.skip_scripts != 'true'
         shell: pwsh
         run: |
           # 复用上一步同源 QuickJS 宿主和已安装 Node；静态自有 PNG，不启动 RaiShot。
@@ -244,6 +273,7 @@ jobs:
           }
 
       - name: 验证真实 Node 与 QuickJS 的复制 Service 合同
+        if: needs.scope.outputs.skip_scripts != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -283,6 +313,7 @@ jobs:
           }
 
       - name: 验证两种脚本工程的创建刷新与端到端运行
+        if: needs.scope.outputs.skip_scripts != 'true'
         shell: pwsh
         run: |
           $projectNode = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
@@ -294,6 +325,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 验证输出动作包与断连后的进程收尾
+        if: needs.scope.outputs.skip_scripts != 'true'
         shell: pwsh
         run: |
           $captureNode = (Get-Command node).Source
@@ -341,6 +373,7 @@ jobs:
           }
 
       - name: 验证已有轻量工程的独立类型检查
+        if: needs.scope.outputs.skip_scripts != 'true'
         shell: pwsh
         run: |
           node --test tools/script-sdk-check/check-project-types.test.mjs tools/script-sdk-check/browser-close-environment.test.mjs tools/script-sdk-check/water-reminder-environment.test.mjs tools/script-sdk-check/desktop-line-edit-environment.test.mjs tools/script-sdk-check/json-text-environment.test.mjs tools/script-sdk-check/line-text-environment.test.mjs
@@ -371,6 +404,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 验证只读桌面与目录 API 的 SDK、客户端和 Node 桥接
+        if: needs.scope.outputs.skip_scripts != 'true'
         shell: pwsh
         run: |
           node --test tests/selection_read_sdk.test.mjs tests/selection_read_bridge.test.mjs tests/fs_read_directory_api.test.mjs tests/process_start_sdk.test.mjs tests/raishot_resident_sdk.test.mjs tests/raishot_consumer.test.mjs
@@ -399,6 +433,7 @@ jobs:
           }
 
       - name: 验证 RaiShot 常驻协议的隔离原生窗口
+        if: needs.scope.outputs.skip_scripts != 'true'
         shell: pwsh
         run: |
           $previousRaiShotTest = $env:OMNITRIGGER_RAISHOT_PRIVATE_STATION_TEST
@@ -411,6 +446,7 @@ jobs:
           }
 
       - name: 验证 Windows 真实目录枚举与整批上限
+        if: needs.scope.outputs.skip_scripts != 'true'
         shell: pwsh
         run: |
           $directoryHadRoot = Test-Path Env:OMNITRIGGER_DIRECTORY_NATIVE_ROOT
@@ -427,6 +463,7 @@ jobs:
           }
 
       - name: 验证常用动作和浏览器工作流
+        if: needs.scope.outputs.skip_scripts != 'true'
         shell: pwsh
         run: |
           node --test tests/source_close_script.test.mjs
@@ -536,6 +573,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 校验窗口脚本 API 与普通动作
+        if: needs.scope.outputs.skip_scripts != 'true'
         run: |
           node --test tools/script-sdk-check/window-toggle-for.test.mjs tools/script-sdk-check/window-api.test.mjs tools/script-sdk-check/window-class.test.mjs tools/script-sdk-check/window-class-bridges.test.mjs tools/script-sdk-check/window-for-contract.test.mjs tools/script-sdk-check/window-size-stack.test.mjs tests/script_sdk_whole_source_syntax.test.mjs examples/actions/window-adjust/contract.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -569,6 +607,7 @@ jobs:
             $env:OMNITRIGGER_TEST_SCRIPT_HOST = $windowDragPreviousHost
           }
       - name: 验证轻量脚本开发包的真实安装与切换
+        if: needs.scope.outputs.skip_scripts != 'true'
         shell: pwsh
         run: |
           rustup component add rust-docs --toolchain 1.90.0
@@ -596,6 +635,8 @@ jobs:
 
   js-engines:
     name: Windows JS 引擎实验
+    needs: scope
+    if: needs.scope.outputs.skip_scripts != 'true'
     runs-on: windows-latest
     env:
       OMNITRIGGER_METADATA_POWERSHELL: 'C:\Program Files\PowerShell\7\pwsh.exe'

@@ -20,6 +20,9 @@ env:
 jobs:
   build:
     name: 检查并打包 Windows x64
+    permissions:
+      contents: read
+      actions: read
     runs-on: windows-latest
     timeout-minutes: 90
     outputs:
@@ -57,7 +60,23 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
           "commit=$commit" >> $env:GITHUB_OUTPUT
 
+      - name: 核对当前标签提交在 main 的 CI 结果
+        id: checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -X utf8 scripts/ci_scope.py release
+
+      - name: 复用 Windows CI 的 Cargo 依赖
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: windows
+          workspaces: |
+            . -> target
+            tools/js-engine-probe -> ../../target/ci-script-engine
+          save-if: 'false'
+
       - name: 格式、测试、Clippy 与示例配置检查
+        if: steps.checks.outputs.skip != 'true'
         run: ./scripts/check.ps1
 
       - name: 验证独立历史窗口的键盘选择和发送回执
