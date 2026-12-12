@@ -113,6 +113,7 @@ impl ExcludedApplicationsUi {
 }
 
 fn preview(dark: bool) -> Div {
+    let radius = px(8.);
     // 缩略图显示选项本身的颜色，不随当前主题反转。
     let color = |token: u32| {
         gpui::rgb(if dark {
@@ -131,7 +132,7 @@ fn preview(dark: bool) -> Div {
     div()
         .h(px(80.))
         .w_full()
-        .rounded(px(8.))
+        .rounded(radius)
         .overflow_hidden()
         .border_1()
         .border_color(color(theme::BORDER))
@@ -145,6 +146,8 @@ fn preview(dark: bool) -> Div {
                 .flex()
                 .flex_col()
                 .gap(px(4.))
+                // GPUI 只按矩形裁剪子元素，侧栏圆角需贴合 1 像素边框的内沿。
+                .rounded_l(radius - px(1.))
                 .bg(color(theme::SIDEBAR))
                 .child(div().h(px(6.)).rounded(px(2.)).bg(color(theme::SELECTED)))
                 .child(div().h(px(6.)).rounded(px(2.)).bg(color(theme::SURFACE))),
