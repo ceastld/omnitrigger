@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import fixture from "../data/ui-browse.json";
 import type { Preview } from "./data";
+import { ExcludedApplications } from "./ExcludedApplications";
 import { TriggerPage } from "./TriggerPage";
 import { PreviewContext } from "./ui";
 
@@ -14,6 +15,7 @@ function load(value: unknown): Preview {
 
 // 地址参数便于截图和对照：?view=keyboard&theme=light&width=800
 const params = new URLSearchParams(location.search);
+const showExclusions = params.get("view") === "blacklist";
 const initialView = (["list", "keyboard", "mouse"] as const).find((view) => view === params.get("view")) ?? "list";
 
 export function App() {
@@ -56,16 +58,22 @@ export function App() {
     <PreviewContext.Provider value={preview}>
       <div style={style}>
         <div className="devbar">
-          <span>数据：{source} · {preview.rows.length} 条</span>
-          <label className="devbar-button">
-            打开导出文件
-            <input type="file" accept=".json" hidden onChange={(event) => open(event.target.files?.[0])} />
-          </label>
+          {showExclusions ? (
+            <span>设置预览 · 示例进程，刷新后重置</span>
+          ) : (
+            <>
+              <span>数据：{source} · {preview.rows.length} 条</span>
+              <label className="devbar-button">
+                打开导出文件
+                <input type="file" accept=".json" hidden onChange={(event) => open(event.target.files?.[0])} />
+              </label>
+            </>
+          )}
           <button className="devbar-button" onClick={() => setDark(!dark)}>
             {dark ? "浅色" : "深色"}
           </button>
           <label>
-            中栏宽度
+            {showExclusions ? "预览宽度" : "中栏宽度"}
             <select className="devbar-button" value={width} onChange={(event) => setWidth(Number(event.target.value))}>
               <option value={0}>填满窗口</option>
               {[560, 660, 760, 900].map((value) => (
@@ -88,7 +96,7 @@ export function App() {
             }}
           >
             {/* 切换数据时重建页面状态。 */}
-            <TriggerPage key={source} initialView={initialView} />
+            {showExclusions ? <ExcludedApplications /> : <TriggerPage key={source} initialView={initialView} />}
           </div>
         </div>
       </div>

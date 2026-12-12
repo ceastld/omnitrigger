@@ -1,9 +1,9 @@
 //! 设置页提供日常应用和配置管理选项。
 use crate::{
-    appearance::Mode, caption, card, heading, icon, message_input::MessageInput, profiles,
-    settings, theme, Page, Workspace,
+    appearance::Mode, caption, card, heading, icon, process_picker::ProcessTarget, profiles,
+    settings, theme, Icon, Page, Workspace,
 };
-use gpui::{div, prelude::*, px, Context, Div, Entity, FocusHandle, FontWeight, Window};
+use gpui::{div, prelude::*, px, Context, Div, FocusHandle, FontWeight, Window};
 use omnitrigger_core::ExcludedApplications;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,18 +75,18 @@ impl LoginStartupUi {
 
 pub(super) struct ExcludedApplicationsUi {
     saved: ExcludedApplications,
-    input: Entity<MessageInput>,
-    result: Option<Result<(), String>>,
+    draft: ExcludedApplications,
+    pub(super) add_focus: FocusHandle,
+    save_error: Option<String>,
 }
 
 impl ExcludedApplicationsUi {
     pub(super) fn new(saved: ExcludedApplications, cx: &mut Context<Workspace>) -> Self {
-        let input =
-            crate::process_picker::list_input("例如 game.exe", saved.names().join("; "), cx);
         Self {
+            draft: saved.clone(),
             saved,
-            input,
-            result: None,
+            add_focus: cx.focus_handle(),
+            save_error: None,
         }
     }
 
@@ -94,22 +94,59 @@ impl ExcludedApplicationsUi {
         &self.saved
     }
 
-    pub(super) fn has_edits(&self, cx: &gpui::App) -> bool {
-        self.input.read(cx).text_ref() != self.saved.names().join("; ")
+    pub(super) fn names(&self) -> &[String] {
+        self.draft.names()
     }
 
-    pub(super) fn load(&mut self, saved: ExcludedApplications, cx: &mut Context<Workspace>) {
+    pub(super) fn has_edits(&self, _cx: &gpui::App) -> bool {
+        self.draft != self.saved
+    }
+
+    pub(super) fn load(&mut self, saved: ExcludedApplications, _cx: &mut Context<Workspace>) {
         if self.saved != saved {
-            self.set_saved(saved, cx);
+            self.saved = saved;
+            self.restore();
         }
-        self.result = None;
     }
 
-    fn set_saved(&mut self, saved: ExcludedApplications, cx: &mut Context<Workspace>) {
-        self.input
-            .update(cx, |input, cx| input.set_text(saved.names().join("; "), cx));
-        self.saved = saved;
+    fn restore(&mut self) {
+        self.draft.clone_from(&self.saved);
+        self.save_error = None;
     }
+
+    pub(super) fn add(&mut self, value: &str) -> Result<(), String> {
+        self.draft = add_exclusions(self.names(), value)?;
+        self.save_error = None;
+        Ok(())
+    }
+
+    fn remove(&mut self, name: &str) {
+        match remove_exclusion(self.names(), name) {
+            Ok(draft) => {
+                self.draft = draft;
+                self.save_error = None;
+            }
+            Err(error) => self.save_error = Some(error.to_string()),
+        }
+    }
+}
+
+fn add_exclusions(names: &[String], value: &str) -> Result<ExcludedApplications, String> {
+    let mut next = names.to_vec();
+    next.extend(crate::process_picker::split_names(value));
+    if next.len() == names.len() {
+        return Err("请输入进程文件名。".into());
+    }
+    ExcludedApplications::new(next).map_err(|error| error.to_string())
+}
+
+fn remove_exclusion(
+    names: &[String],
+    name: &str,
+) -> Result<ExcludedApplications, omnitrigger_core::ProcessScopeError> {
+    let mut next = names.to_vec();
+    next.retain(|item| item != name);
+    ExcludedApplications::new(next)
 }
 
 fn preview(dark: bool) -> Div {
@@ -476,72 +513,188 @@ impl Workspace {
     }
 
     fn save_excluded_applications(&mut self, cx: &mut Context<Self>) {
+        self.process_picker.close(cx);
         let state = &mut self.excluded_applications;
-        let names = crate::process_picker::list_text(&state.input, cx);
-        let result = ExcludedApplications::new(names)
-            .map_err(|error| error.to_string())
-            .and_then(|excluded| {
-                if excluded != state.saved {
-                    settings::save_excluded_applications(
-                        &settings::path(),
-                        &state.saved,
-                        &excluded,
-                    )?;
-                }
-                Ok(excluded)
-            });
-        match result {
-            Ok(excluded) => {
-                let changed = excluded != state.saved;
-                state.set_saved(excluded, cx);
-                state.result = Some(Ok(()));
-                if changed {
-                    self.sync_bindings();
-                }
+        match settings::save_excluded_applications(&settings::path(), &state.saved, &state.draft) {
+            Ok(()) => {
+                state.saved.clone_from(&state.draft);
+                state.save_error = None;
+                self.sync_bindings();
             }
-            Err(error) => state.result = Some(Err(error)),
+            Err(error) => state.save_error = Some(error),
         }
         cx.notify();
     }
 
+    fn exclusion_chip(&self, index: usize, name: &str, cx: &mut Context<Self>) -> Div {
+        let name = name.to_owned();
+        div()
+            .flex()
+            .items_center()
+            .max_w_full()
+            .min_w_0()
+            .gap(px(5.))
+            .pl(px(10.))
+            .pr(px(3.))
+            .h(px(32.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(theme::rgb(theme::KEYCAP_EDGE))
+            .bg(theme::rgb(theme::KEYCAP))
+            .child(
+                div()
+                    .id(("exclusion-name", index))
+                    .min_w_0()
+                    .text_size(px(13.))
+                    .truncate()
+                    .tooltip(theme::text_tooltip(name.clone().into()))
+                    .child(name.clone()),
+            )
+            .child(
+                div()
+                    .id(("remove-exclusion", index))
+                    .group("remove-exclusion")
+                    .size(px(24.))
+                    .flex_none()
+                    .rounded(px(5.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .tooltip(theme::text_tooltip(format!("移除 {name}").into()))
+                    .hover(|style| style.bg(theme::rgb(theme::DANGER_BG)))
+                    .child(
+                        icon(Icon::Close, 14., theme::TEXT_MUTED)
+                            .group_hover("remove-exclusion", |style| {
+                                style.text_color(theme::rgb(theme::DANGER))
+                            }),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.process_picker.close(cx);
+                        this.excluded_applications.remove(&name);
+                        cx.notify();
+                    })),
+            )
+    }
+
     fn render_excluded_applications(&self, cx: &mut Context<Self>) -> Div {
         let state = &self.excluded_applications;
+        let picker = self.render_process_picker(&ProcessTarget::Exclusions, cx);
+        let add = theme::button(
+            "select-global-exclusion",
+            if picker.is_some() {
+                "收起"
+            } else {
+                "＋ 添加进程"
+            },
+            theme::Tone::Secondary,
+            true,
+        )
+        .track_focus(&state.add_focus)
+        .tab_stop(true)
+        .h(px(30.))
+        .px(px(10.))
+        .text_color(theme::rgb(theme::ACCENT))
+        .bg(theme::rgb(theme::ACCENT_BG))
+        .border_color(theme::rgb(theme::ACCENT_LINE))
+        .focus(|style| style.border_color(theme::rgb(theme::ACCENT)))
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.open_process_picker(ProcessTarget::Exclusions, Vec::new(), window, cx);
+        }))
+        .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+            if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                cx.stop_propagation();
+                this.open_process_picker(ProcessTarget::Exclusions, Vec::new(), window, cx);
+            }
+        }));
+        let title = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .text_size(px(14.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(SettingsSection::ExcludedApplications.title())
+            .child(
+                div()
+                    .px(px(6.))
+                    .rounded(px(6.))
+                    .bg(theme::rgb(theme::SURFACE_HI))
+                    .text_size(px(12.))
+                    .line_height(px(19.))
+                    .text_color(theme::rgb(theme::TEXT_MUTED))
+                    .child(state.names().len().to_string()),
+            );
+        let header = div()
+            .flex()
+            .justify_between()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .gap(px(5.))
+                    .child(title)
+                    .child(
+                        caption("这些程序位于前台时，暂停当前配置档的键盘和鼠标触发器。")
+                            .text_size(px(12.))
+                            .text_color(theme::rgb(theme::TEXT_MUTED)),
+                    ),
+            )
+            .child(add);
+        let names = state.names();
         card()
             .p(px(18.))
             .flex()
             .flex_col()
-            .gap(px(10.))
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(SettingsSection::ExcludedApplications.title()),
-            )
-            .child(caption(
-                "这些程序位于前台时，暂停当前配置档的键盘和鼠标触发器。填写进程文件名，用英文分号分隔。留空则清除名单。",
-            ))
-            .child(div().id("global-exclusion-input").child(
-                self.process_list("select-global-exclusion", &state.input, Vec::new(), cx)
-            ).on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                if !event.is_held && event.keystroke.key == "enter" {
-                    cx.stop_propagation();
-                    this.save_excluded_applications(cx);
-                }
-            })))
-            .child(div().flex().justify_end().child(
-                theme::button(
-                    "save-excluded-applications",
-                    "保存黑名单",
-                    theme::Tone::Secondary,
-                    true,
+            .gap(px(14.))
+            .child(header)
+            .child(if names.is_empty() {
+                caption("尚未添加进程")
+            } else {
+                div().flex().flex_wrap().gap(px(8.)).children(
+                    names
+                        .iter()
+                        .enumerate()
+                        .map(|(index, name)| self.exclusion_chip(index, name, cx)),
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.save_excluded_applications(cx))),
-            ))
-            .when_some(state.result.as_ref(), |el, result| match result {
-                Ok(()) if state.input.read(cx).text_ref() == state.saved.names().join("; ") => {
-                    el.child(caption("已保存"))
-                }
-                Ok(()) => el,
-                Err(error) => el.child(caption(error.clone()).text_color(theme::rgb(theme::DANGER))),
+            })
+            .children(picker)
+            .when_some(state.save_error.clone(), |el, error| {
+                el.child(caption(error).text_color(theme::rgb(theme::DANGER)))
+            })
+            .when(state.has_edits(cx), |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(
+                            theme::button(
+                                "restore-exclusions",
+                                "还原",
+                                theme::Tone::Secondary,
+                                true,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.process_picker.close(cx);
+                                this.excluded_applications.restore();
+                                cx.notify();
+                            })),
+                        )
+                        .child(
+                            theme::button(
+                                "save-excluded-applications",
+                                "保存黑名单",
+                                theme::Tone::Primary,
+                                true,
+                            )
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.save_excluded_applications(cx)),
+                            ),
+                        ),
+                )
             })
     }
 
@@ -712,5 +865,32 @@ impl Workspace {
             .overflow_y_scroll()
             .child(content);
         self.smooth_scroll.wrap("appearance-settings", scroll)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn excluded_applications_remove_only_the_chosen_name_and_allow_clearing() {
+        let saved = add_exclusions(&[], "Game.exe; GAME-helper; viewer").unwrap();
+        let draft = remove_exclusion(saved.names(), "game").unwrap();
+        assert_eq!(draft.names(), ["game-helper", "viewer"]);
+        assert_eq!(add_exclusions(draft.names(), "game.EXE").unwrap(), saved);
+        let draft = remove_exclusion(draft.names(), "viewer").unwrap();
+        let draft = remove_exclusion(draft.names(), "game-helper").unwrap();
+        assert!(draft.names().is_empty());
+    }
+
+    #[test]
+    fn excluded_applications_validate_the_entire_batch_before_adding() {
+        let draft = add_exclusions(&[], " Game.exe ; editor; ;").unwrap();
+        assert_eq!(draft.names(), ["editor", "game"]);
+        for value in [" ; ", "a;GAME.EXE", "a;A.exe", "a;C:\\game.exe"] {
+            assert!(add_exclusions(draft.names(), value).is_err());
+        }
+        let full: Vec<_> = (0..64).map(|n| format!("app{n}")).collect();
+        assert!(add_exclusions(&full, "extra.exe").is_err());
     }
 }

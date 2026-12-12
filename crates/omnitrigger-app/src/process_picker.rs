@@ -14,14 +14,14 @@ use gpui::{
 const RESULT_LIMIT: usize = 8;
 
 pub(super) fn list_text(input: &Entity<MessageInput>, cx: &App) -> Vec<String> {
-    input
-        .read(cx)
-        .text_ref()
-        .split(';')
+    split_names(input.read(cx).text_ref()).collect()
+}
+
+pub(super) fn split_names(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(';')
         .map(str::trim)
         .filter(|item| !item.is_empty())
         .map(str::to_owned)
-        .collect()
 }
 
 pub(super) fn list_input(
@@ -36,7 +36,10 @@ pub(super) fn list_input(
         input
     });
     cx.observe(&input, |this, input, cx| {
-        if this.process_picker.for_field(&input) {
+        if this
+            .process_picker
+            .is_open_for(&ProcessTarget::Field(input))
+        {
             this.load_visible_process_icons(cx);
         }
         cx.notify();
@@ -157,15 +160,39 @@ fn load_process_icons(names: Vec<String>) -> Vec<(String, Option<Arc<RenderImage
         .collect()
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum ProcessTarget {
+    Field(Entity<MessageInput>),
+    Exclusions,
+}
+
+impl ProcessTarget {
+    fn selected(&self, workspace: &Workspace, cx: &App) -> HashSet<String> {
+        match self {
+            Self::Field(field) => list_text(field, cx)
+                .iter()
+                .map(|name| name_key(name))
+                .collect(),
+            Self::Exclusions => workspace
+                .excluded_applications
+                .names()
+                .iter()
+                .cloned()
+                .collect(),
+        }
+    }
+}
+
 pub(super) struct ProcessPicker {
     query: Entity<MessageInput>,
-    target: Option<Entity<MessageInput>>,
+    target: Option<ProcessTarget>,
     entries: Vec<ProcessEntry>,
     icons: HashMap<String, Option<Arc<RenderImage>>>,
     loading_icons: bool,
     active: usize,
     loading: bool,
     error: Option<String>,
+    input_error: Option<String>,
     generation: u64,
 }
 
@@ -178,6 +205,7 @@ impl ProcessPicker {
         });
         cx.observe(&query, |this, _, cx| {
             this.process_picker.active = 0;
+            this.process_picker.input_error = None;
             this.load_visible_process_icons(cx);
             cx.notify();
         })
@@ -191,6 +219,7 @@ impl ProcessPicker {
             active: 0,
             loading: false,
             error: None,
+            input_error: None,
             generation: 0,
         }
     }
@@ -210,15 +239,11 @@ impl ProcessPicker {
         }
     }
 
-    fn for_field(&self, field: &Entity<MessageInput>) -> bool {
-        self.target.as_ref() == Some(field)
+    fn is_open_for(&self, target: &ProcessTarget) -> bool {
+        self.target.as_ref() == Some(target)
     }
 
-    fn matches(&self, target: &Entity<MessageInput>, cx: &App) -> (Vec<&ProcessEntry>, usize) {
-        let mut seen: HashSet<_> = list_text(target, cx)
-            .iter()
-            .map(|entry| name_key(entry))
-            .collect();
+    fn matches(&self, mut seen: HashSet<String>, cx: &App) -> (Vec<&ProcessEntry>, usize) {
         let query = self.query.read(cx).text_ref().trim().to_lowercase();
         let mut matches: Vec<_> = self
             .entries
@@ -236,28 +261,30 @@ impl ProcessPicker {
 impl Workspace {
     pub(super) fn open_process_picker(
         &mut self,
-        field: Entity<MessageInput>,
+        target: ProcessTarget,
         extras: Vec<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.process_picker.for_field(&field) {
-            self.process_picker.close(cx);
-            cx.notify();
+        if self.process_picker.is_open_for(&target) {
+            self.dismiss_process_picker(window, cx);
             return;
         }
         let picker = &mut self.process_picker;
         picker.close(cx);
         let generation = picker.generation;
-        picker.target = Some(field);
-        let placeholder = if extras.is_empty() {
+        let placeholder = if target == ProcessTarget::Exclusions {
+            "搜索或输入进程名，可用英文分号批量添加"
+        } else if extras.is_empty() {
             "搜索进程名或窗口标题"
         } else {
             "搜索进程、窗口标题或集合"
         };
+        picker.target = Some(target);
         picker.entries = extras.into_iter().map(ProcessEntry::extra).collect();
         picker.loading = true;
         picker.error = None;
+        picker.input_error = None;
         picker.active = 0;
         picker.query.update(cx, |input, cx| {
             input.set_placeholder(placeholder);
@@ -288,12 +315,12 @@ impl Workspace {
     }
 
     fn load_visible_process_icons(&mut self, cx: &mut Context<Self>) {
-        let picker = &mut self.process_picker;
+        let picker = &self.process_picker;
         let Some(target) = picker.target.as_ref().filter(|_| !picker.loading_icons) else {
             return;
         };
         let names: Vec<_> = picker
-            .matches(target, cx)
+            .matches(target.selected(self, cx), cx)
             .0
             .into_iter()
             .filter(|entry| matches!(entry.kind, ProcessEntryKind::Executable { .. }))
@@ -303,8 +330,8 @@ impl Workspace {
         if names.is_empty() {
             return;
         }
-        picker.loading_icons = true;
-        let generation = picker.generation;
+        self.process_picker.loading_icons = true;
+        let generation = self.process_picker.generation;
         cx.spawn(async move |this, cx| {
             let icons = cx
                 .background_executor()
@@ -325,37 +352,57 @@ impl Workspace {
         .detach();
     }
 
-    fn pick_process(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(field) = self.process_picker.target.clone() {
-            let mut entries = list_text(&field, cx);
-            if !entries
-                .iter()
-                .any(|entry| name_key(entry) == name_key(value))
-            {
-                entries.push(value.to_owned());
-                field.update(cx, |input, cx| input.set_text(entries.join("; "), cx));
-            }
-            self.process_picker.close(cx);
-            field.read(cx).focus_handle(cx).focus(window);
-            cx.notify();
+    fn dismiss_process_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.process_picker.target.as_ref() {
+            Some(ProcessTarget::Field(field)) => field.read(cx).focus_handle(cx).focus(window),
+            Some(ProcessTarget::Exclusions) => self.excluded_applications.add_focus.focus(window),
+            None => return,
         }
+        self.process_picker.close(cx);
+        cx.notify();
+    }
+
+    fn pick_process(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match self.process_picker.target.as_ref() {
+            Some(ProcessTarget::Exclusions) => {
+                if let Err(error) = self.excluded_applications.add(value) {
+                    self.process_picker.input_error = Some(error);
+                    cx.notify();
+                    return;
+                }
+            }
+            Some(ProcessTarget::Field(field)) => {
+                let mut entries = list_text(field, cx);
+                if !entries
+                    .iter()
+                    .any(|entry| name_key(entry) == name_key(value))
+                {
+                    entries.push(value.to_owned());
+                    field.update(cx, |input, cx| input.set_text(entries.join("; "), cx));
+                }
+            }
+            None => return,
+        }
+        self.dismiss_process_picker(window, cx);
     }
 
     pub(super) fn render_process_picker(
         &self,
-        field: &Entity<MessageInput>,
+        target: &ProcessTarget,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let picker = &self.process_picker;
-        if !picker.for_field(field) {
+        if !picker.is_open_for(target) {
             return None;
         }
-        let (entries, count) = picker.matches(field, cx);
+        let exclusions = *target == ProcessTarget::Exclusions;
+        let (entries, count) = picker.matches(target.selected(self, cx), cx);
+        let query = picker.query.read(cx).text_ref().trim().to_owned();
         let status = if picker.loading {
             Some("正在读取运行中的进程…".into())
         } else if let Some(error) = &picker.error {
             Some(format!("{error} 可以手动填写进程名。"))
-        } else if entries.is_empty() {
+        } else if entries.is_empty() && !exclusions {
             Some("没有可添加的匹配项。可以手动填写进程名。".into())
         } else if count > RESULT_LIMIT {
             Some(format!("共 {count} 项，请缩小搜索范围。"))
@@ -442,18 +489,40 @@ impl Workspace {
                 .border_1()
                 .border_color(theme::rgb(theme::BORDER))
                 .child(section_title("选择进程"))
-                .child(picker.query.clone())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().flex_1().min_w_0().child(picker.query.clone()))
+                        .when(exclusions, |row| {
+                            let value = query.clone();
+                            row.child(
+                                theme::button(
+                                    "add-process-name",
+                                    "按名称添加",
+                                    theme::Tone::Secondary,
+                                    !value.is_empty(),
+                                )
+                                .when(
+                                    !value.is_empty(),
+                                    |button| {
+                                        button.on_click(cx.listener(move |this, _, window, cx| {
+                                            this.pick_process(&value, window, cx);
+                                        }))
+                                    },
+                                ),
+                            )
+                        }),
+                )
+                .when_some(picker.input_error.clone(), |el, error| {
+                    el.child(caption(error).text_color(theme::rgb(theme::DANGER)))
+                })
                 .when_some(status, |element, status| element.child(caption(status)))
                 .children(options)
                 .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                     match event.keystroke.key.as_str() {
-                        "escape" => {
-                            let field = this.process_picker.target.clone();
-                            this.process_picker.close(cx);
-                            if let Some(field) = field {
-                                field.read(cx).focus_handle(cx).focus(window);
-                            }
-                        }
+                        "escape" => this.dismiss_process_picker(window, cx),
                         "up" if !entries.is_empty() => {
                             this.process_picker.active = active.saturating_sub(1)
                         }
@@ -461,8 +530,16 @@ impl Workspace {
                             this.process_picker.active = (active + 1).min(entries.len() - 1)
                         }
                         "enter" if !event.is_held => {
+                            if this.process_picker.query.read(cx).is_composing() {
+                                return;
+                            }
                             if let Some(value) = entries.get(active) {
                                 this.pick_process(value, window, cx);
+                            } else if exclusions
+                                && !query.is_empty()
+                                && !this.process_picker.loading
+                            {
+                                this.pick_process(&query, window, cx);
                             }
                         }
                         _ => return,
@@ -481,7 +558,8 @@ impl Workspace {
         extras: Vec<String>,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let target = field.clone();
+        let target = ProcessTarget::Field(field.clone());
+        let picker = self.render_process_picker(&target, cx);
         div()
             .flex()
             .flex_col()
@@ -495,7 +573,7 @@ impl Workspace {
                     .child(
                         theme::button(
                             id,
-                            if self.process_picker.for_field(field) {
+                            if picker.is_some() {
                                 "收起进程"
                             } else {
                                 "选择进程"
@@ -510,6 +588,6 @@ impl Workspace {
                         )),
                     ),
             )
-            .children(self.render_process_picker(field, cx))
+            .children(picker)
     }
 }

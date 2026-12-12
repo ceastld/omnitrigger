@@ -1,0 +1,145 @@
+.exclusions {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 20px;
+  font-size: 13px;
+}
+
+.exclusions section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  background: var(--ROW);
+  border: 1px solid var(--BORDER);
+  border-radius: 10px;
+}
+
+.exclusions :is(header, h2, ul, li, button, footer, form > div) {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.exclusions header {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.exclusions h2 {
+  margin: 0 0 5px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.exclusions h2 span {
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 19px;
+  background: var(--SURFACE_HI);
+  color: var(--TEXT_MUTED);
+}
+
+.exclusions p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--TEXT_MUTED);
+}
+
+.exclusions button {
+  flex: none;
+  cursor: pointer;
+  font: inherit;
+  color: var(--TEXT);
+  background: var(--SURFACE);
+  border: 1px solid var(--BORDER_MID);
+  border-radius: 8px;
+  height: 34px;
+  padding: 0 14px;
+  justify-content: center;
+}
+
+.exclusions button:hover { border-color: var(--BORDER_HI); }
+.exclusions button:focus-visible, .exclusions input:focus { outline: 2px solid var(--ACCENT); }
+.exclusions button:disabled { opacity: .45; cursor: default; }
+
+.exclusions .add-process {
+  height: 30px;
+  padding: 0 10px;
+  background: var(--ACCENT_BG);
+  border-color: var(--ACCENT_LINE);
+  color: var(--ACCENT);
+}
+
+.exclusions .add-process:hover { border-color: var(--ACCENT); }
+
+.exclusions ul {
+  flex-wrap: wrap;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.exclusions li {
+  box-sizing: border-box;
+  max-width: 100%;
+  gap: 5px;
+  padding: 0 3px 0 10px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--KEYCAP);
+  border: 1px solid var(--KEYCAP_EDGE);
+}
+
+.exclusions li button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--TEXT_MUTED);
+}
+
+.exclusions li button:hover {
+  background: var(--DANGER_BG);
+  color: var(--DANGER);
+}
+
+.exclusions footer { justify-content: flex-end; }
+.exclusions .save { background: var(--ACCENT); color: var(--ON_ACCENT); font-weight: 600; }
+.exclusions [role=alert] { color: var(--DANGER); }
+
+.exclusions form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--BORDER);
+  border-radius: 6px;
+  padding: 10px;
+}
+
+.exclusions input {
+  min-width: 0;
+  flex: 1;
+  font: inherit;
+  color: inherit;
+  background: var(--BACKGROUND);
+  border: 1px solid var(--BORDER_MID);
+  border-radius: 6px;
+  height: 36px;
+  padding: 0 12px;
+}
+
+.exclusions .process-option {
+  height: 40px;
+  justify-content: flex-start;
+  border: none;
+  background: transparent;
+}
+
+.exclusions form strong { font-size: 12px; color: var(--TEXT_SOFT); }
+.exclusions .process-option[aria-current="true"] { background: var(--SURFACE); }
+.exclusions .process-option:hover { background: var(--SURFACE_HI); }
