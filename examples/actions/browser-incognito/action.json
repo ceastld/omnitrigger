@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "examples.browser-incognito",
+  "name": "浏览器无痕窗口",
+  "version": "1.0.0",
+  "actions": [
+    {
+      "id": "open-current-tab",
+      "title": "在无痕窗口打开当前标签页",
+      "version": 1,
+      "runtime": "script",
+      "entry": "main.mjs",
+      "single_instance": true
+    }
+  ]
+}

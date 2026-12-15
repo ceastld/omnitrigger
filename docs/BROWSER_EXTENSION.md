@@ -1,10 +1,10 @@
 # Chrome API 桥接扩展设计
 
-状态：独立 Windows 开发原型与 OmniTrigger 可选插件安装入口已实现，工程名为 `omnitrigger-browser`。已有 MV3 扩展、Rust Native Host 与桥接服务、CLI、Rust 客户端及 JS Proxy，主程序动作库已接入常用浏览器动作和通用 API 调用，Node 动作宿主提供 `ctx.browser`。已在隔离 Chrome 156 和已安装 v0.1.0 SDK 中验证书签读取、标签页和窗口操作、错误、派发前取消及约 1 MiB Unicode 结果在脚本内处理。新版可选权限和 SDK 组合操作仍仅有模拟回归测试。尚未提供事件订阅、callback-only 适配或书签增量索引。
+OmniTrigger Browser 提供 MV3 扩展、Windows 本机连接器、CLI、Rust 客户端及 JS Proxy。主程序动作库已接入常用浏览器动作和通用 API 调用，Node 和轻量脚本宿主均提供 `ctx.browser`。尚未提供事件订阅、callback-only 适配或书签增量索引。
 
 下文同时描述后续目标设计，已实现范围以上述原型为准。首要交付是本地与 Chrome 扩展之间的持久连接及通用 `chrome.*` API 调用转发；完整书签读取是首个端到端验收场景。
 
-扩展命名为 **OmniTrigger Browser**，已在独立仓库 [omnitrigger-browser](https://github.com/ceastld/omnitrigger-browser) 发布 v0.1.0 预览版。它提供浏览器 API 的远程执行端、本机桥接服务和客户端 SDK。本轮新增可选权限与 SDK 组合操作尚未发布，公开 v0.1.0 资产保持不变。OmniTrigger 的浏览器动作直接复用固定版本的 Rust 客户端，不为每次调用启动 CLI 或 Node 子进程。
+扩展由独立仓库 [omnitrigger-browser](https://github.com/ceastld/omnitrigger-browser) 发布。0.1.5 版扩展提供 `tabs` 和 `tabGroups` 权限，支持读取当前标签页网址、管理标签组和操作窗口。OmniTrigger 的浏览器动作直接复用固定版本的 Rust 客户端，不为每次调用启动 CLI 或 Node 子进程。
 
 ## 从 OmniTrigger 安装连接器
 
@@ -15,6 +15,10 @@ Chrome 扩展从[独立仓库 Releases](https://github.com/ceastld/omnitrigger-b
 连接器约 532 KiB，当前作为独立插件按需下载，便于单独升级。下文的协议、清单和生命周期是开发设计，不属于用户安装步骤。
 
 ## 本地调用方式
+
+### 在无痕窗口打开当前标签页
+
+安装[轻量脚本动作包](../examples/actions/browser-incognito/)后，在动作库设置触发，在 Chrome 网页上执行即可。动作保留来源标签页。默认新建无痕窗口，允许扩展访问无痕模式后优先复用已有窗口。可在扩展弹窗的“标签页、标签组与窗口”中查看权限状态并进入 Chrome 设置。开启后，连接的本机应用也能读取无痕标签页网址和标题。
 
 ### 在动作库中设置触发
 
@@ -183,25 +187,9 @@ JS SDK 的 `Proxy` 把属性路径累积为方法名，调用时生成参数数�
 
 ## 扩展权限与打包
 
-默认权限仍限于连接、书签和状态保存。新版源码额外声明可选权限：
+[0.1.5 扩展清单](https://github.com/ceastld/omnitrigger-browser/blob/v0.1.5/extension/manifest.json)声明 `nativeMessaging`、`bookmarks`、`favicon`、`storage`、`alarms`、`tabs` 和 `tabGroups`。通过 [windows API](https://developer.chrome.com/docs/extensions/reference/api/windows) 管理窗口无需额外的 `windows` 权限。扩展未请求所有站点、历史、下载和会话恢复权限。
 
-```json
-{
-  "manifest_version": 3,
-  "minimum_chrome_version": "120",
-  "name": "OmniTrigger Browser",
-  "version": "0.1.0",
-  "background": {
-    "service_worker": "background.js",
-    "type": "module"
-  },
-  "permissions": ["nativeMessaging", "bookmarks", "storage", "alarms"],
-  "optional_permissions": ["tabs", "tabGroups", "history", "sessions", "downloads"],
-  "incognito": "not_allowed"
-}
-```
-
-上述示例省略固定扩展身份等打包字段，以独立仓实际 manifest 为准。在扩展弹窗展开“功能权限”，点击需要的功能后由 Chrome 授权；拒绝或撤销授权不会影响其他功能。授权变化会重新握手刷新能力目录。普通标签页的新建、刷新、关闭等无需 `tabs` 权限，读取标题和 URL 需要 `tabs`；恢复会话、历史、下载、标签组分别按需开启。缺少必需权限时调用返回 `permission_required` 和 `required_permissions`，不会伪造用户手势或自动重试。不申请所有站点访问权限。
+无痕访问由 Chrome 单独控制。扩展采用 `spanning`，允许访问后仍使用原配置的连接。可通过 `extension.isAllowedIncognitoAccess` 核对授权状态。没有权限时 `windows.create` 仍可能创建无痕窗口并返回空值，不应自动重试。
 
 dispatcher、编解码器与适配元数据随扩展打包；本地只发送结构化方法请求。Chrome 的远程代码规则区分执行代码和 JSON 数据，这种实现不需要远程加载代码；商店审核仍需根据实际功能与打包产物评估。[远程代码规则](https://developer.chrome.com/docs/extensions/develop/migrate/remote-hosted-code)
 

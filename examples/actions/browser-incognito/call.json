@@ -1,0 +1,6 @@
+{
+  "package_id": "examples.browser-incognito",
+  "action_id": "open-current-tab",
+  "action_version": 1,
+  "input": {}
+}
