@@ -52,6 +52,7 @@ if (-not $IsWindows) {
 Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 try {
     Invoke-Cargo -CargoArguments @('fmt', '--all', '--check')
+    & (Join-Path $PSScriptRoot 'test-browser-registration.ps1')
     Invoke-Cargo -CargoArguments @('test', '--workspace', '--locked')
     Invoke-Cargo -CargoArguments @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
     $binaryPath = & (Join-Path $PSScriptRoot 'build-app.ps1')

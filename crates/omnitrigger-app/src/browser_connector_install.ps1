@@ -261,6 +261,11 @@ function Test-LegacyInstallation([string]$ManifestPath) {
         return $ids.Count -eq 0
     } catch {return $false}
 }
+function Connector-Pipe {
+    $hash=[Security.Cryptography.SHA256]::Create()
+    try {$suffix=([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($script:root.ToLowerInvariant())))).Replace('-','').Substring(0,24).ToLowerInvariant()} finally {$hash.Dispose()}
+    return '\\.\pipe\omnitrigger-browser-plugin-'+$suffix
+}
 function Register-Connector([string]$Id,[bool]$MigrateLegacy=$false) {
     if ($Id -cnotmatch '^[a-p]{32}$') {Fail 'invalid_extension_id' 'Chrome 扩展身份无效。'}
     $directory=[IO.Path]::GetDirectoryName($script:state.cli_path)
@@ -276,17 +281,36 @@ function Register-Connector([string]$Id,[bool]$MigrateLegacy=$false) {
         Remove-Item -LiteralPath $script:registryPath
         Progress '正在迁移已有的 OmniTrigger 浏览器连接。'
     } elseif (-not $previous) {$script:registrationChanged=$true}
-    $hash=[Security.Cryptography.SHA256]::Create()
-    try {$suffix=([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($script:root.ToLowerInvariant())))).Replace('-','').Substring(0,24).ToLowerInvariant()} finally {$hash.Dispose()}
-    $pipe='\\.\pipe\omnitrigger-browser-plugin-'+$suffix
-    $registered=(Invoke-Cli ('register --extension-id '+$Id+' --install-dir "'+$directory+'" --pipe "'+$pipe+'"')) | ConvertFrom-Json
-    if ($registered.conflict -or -not $registered.registered) {Fail 'registration_failed' '连接器没有确认本机注册成功。'}
+    $pipe=Connector-Pipe
+    # 0.1.0 连接器包仍绑定旧解压版。仅为内置身份同时注册商店版，自定义 ID 保持独立。
+    $ids=if ($Id -ceq $script:fixedExtensionId) {$Id+','+$script:storeExtensionId} else {$Id}
+    $registered=(Invoke-Cli ('register --extension-id '+$ids+' --install-dir "'+$directory+'" --pipe "'+$pipe+'"')) | ConvertFrom-Json
+    if ($registered.conflict -or -not $registered.registered -or ($registered.extension_ids -join ',') -cne $ids) {Fail 'registration_failed' '连接器没有确认本机注册成功。'}
     $script:state.extension_id=$Id;$script:state.registered=$true
+}
+function Test-OriginalRegistration($Registration,[string]$Directory) {
+    if ($script:state.extension_id -cne $script:fixedExtensionId -or $Registration.extension_ids.Count -ne 1 -or
+        $Registration.extension_ids[0] -cne $script:fixedExtensionId -or $Registration.pipe -cne (Connector-Pipe)) {return $false}
+    $path=Join-Path $Directory 'com.omnitrigger.browser.json'
+    if (-not (Same-Path (Registered-Manifest) $path)) {return $false}
+    try {
+        $manifest=Read-Json $path 65536
+        $connection=Read-Json (Join-Path $Directory 'connection.json') 65536
+        return $manifest.name -ceq 'com.omnitrigger.browser' -and $manifest.type -ceq 'stdio' -and
+            (Same-Path $manifest.path (Join-Path $Directory 'omnitrigger-browser-host.exe')) -and
+            $manifest.allowed_origins -is [Array] -and $manifest.allowed_origins.Count -eq 1 -and
+            $manifest.allowed_origins[0] -ceq "chrome-extension://$script:fixedExtensionId/" -and
+            $connection.extension_ids.Count -eq 1 -and (Is-OurSharedConfig $connection $Registration.pipe)
+    } catch {return $false}
 }
 function Start-Connector {
     $directory=[IO.Path]::GetDirectoryName($script:state.cli_path)
     $registration=Registration
     if (-not $registration.registered -or $registration.conflict) {Fail 'registration_required' '浏览器本机连接尚未注册成功。'}
+    if (Test-OriginalRegistration $registration $directory) {
+        Register-Connector $script:fixedExtensionId
+        Publish-SharedClientConfig
+    }
     $script:state.registered=$true
     $existing=Invoke-Cli 'profiles' $true
     if ($null -eq $existing) {
@@ -315,9 +339,10 @@ function Restore-PreviousRegistration {
     }
 }
 function Is-OurSharedConfig($Config,[string]$Pipe) {
-    if ($Config.pipe -isnot [string] -or $Config.pipe -cne $Pipe -or $Config.extension_ids -isnot [Array] -or $Config.extension_ids.Count -ne 1) {return $false}
+    if ($Config.pipe -isnot [string] -or $Config.pipe -cne $Pipe -or $Config.extension_ids -isnot [Array] -or $Config.extension_ids.Count -notin @(1,2)) {return $false}
     foreach ($property in $Config.PSObject.Properties) {if ($property.Name -notin @('pipe','extension_ids')) {return $false}}
-    return $Config.extension_ids[0] -is [string] -and $Config.extension_ids[0] -ceq $script:fixedExtensionId
+    if ($Config.extension_ids[0] -isnot [string] -or $Config.extension_ids[0] -cne $script:fixedExtensionId) {return $false}
+    return $Config.extension_ids.Count -eq 1 -or ($Config.extension_ids[1] -is [string] -and $Config.extension_ids[1] -ceq $script:storeExtensionId)
 }
 function Publish-SharedClientConfig {
     $directory=[IO.Path]::GetDirectoryName($script:state.cli_path)
@@ -341,7 +366,7 @@ function Publish-SharedClientConfig {
     }
     [void][IO.Directory]::CreateDirectory($sharedRoot)
     if (-not (Same-Path (Registered-Manifest) $expectedManifest)) {Fail 'registration_conflict' '浏览器连接归属发生变化，未发布客户端配置。'}
-    Atomic-Json $script:sharedConfigPath @{pipe=[string]$connection.pipe;extension_ids=@($script:fixedExtensionId)}
+    Atomic-Json $script:sharedConfigPath @{pipe=[string]$connection.pipe;extension_ids=@($connection.extension_ids)}
     $script:sharedPublishedHash=Hash-File $script:sharedConfigPath
     $script:sharedPublished=$true
 }
@@ -366,6 +391,9 @@ $script:sharedConfigPath=$null
 $script:sharedBackupPath=$null
 $script:registryPath='HKCU:\Software\Google\Chrome\NativeMessagingHosts\com.omnitrigger.browser'
 $script:fixedExtensionId='amgcemaohhmiopijabpaooapbkfokkjb'
+$script:storeExtensionId='ocebifdpabhodfndkajodapkkacfapcc'
+# 测试点加载时只定义函数和常量，不读写日常配置。
+if ($MyInvocation.InvocationName -eq '.') {return}
 try {
     $script:root=[IO.Path]::GetFullPath($env:OMNITRIGGER_BROWSER_ROOT)
     $script:stage=[IO.Path]::GetFullPath($env:OMNITRIGGER_BROWSER_STAGE)
