@@ -34,6 +34,6 @@
 ## 发布与本机安装
 
 - 每次完成面向用户的功能或修复，默认随本次改动发布并安装 Windows 预览版，无需再次询问。小改动也发布，通常递增补丁版本号（如 `0.3.4` → `0.3.5`）。用户指定版本或明确暂不发布时按其要求执行。
-- Release 只由 GitHub Actions 编译发布，本机不编译 release、不手工打包：更新 `Cargo.toml` 工作区版本、根目录和 `tools/js-engine-probe` 的 `Cargo.lock` 本项目包版本，编写 `docs/releases/v<版本>.md`，推送到 `main` 且 CI 通过后再推送 `v<版本>` 标签，用 `gh run watch` 等待 `Windows Release` 公开预发布版。
+- Release 只由 GitHub Actions 编译发布，本机不编译 release、不手工打包。更新 `Cargo.toml` 工作区版本、根目录和 `tools/js-engine-probe` 的 `Cargo.lock` 本项目包版本，编写 `docs/releases/v<版本>.md`，一并推送到 `main`。CI 通过后由 `Auto Release` 自动打标签并启动 `Windows Release`，用 `gh run watch` 跟进三个工作流，确认预发布版公开。不要重复推送标签。暂缓和恢复见 `docs/RELEASING.md`。
 - 本机日常版本只用发布好的安装包覆盖安装：`gh release download v<版本> -p '*-setup.exe' -D .tmp\release`，再用 `(Start-Process <安装包> -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/STARTINTRAY=1' -PassThru).WaitForExit()` 静默安装；不要用 `Start-Process -Wait`，它会一直等安装器拉起的托盘进程。安装器负责关闭旧的日常实例并在托盘重新启动，保留日常和测试配置。
 - 安装后用 `& "$env:LOCALAPPDATA\Programs\OmniTrigger\omnitrigger.exe" --build-version` 或托盘提示核对版本和构建提交，确认日常实例在运行再结束任务。

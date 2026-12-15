@@ -61,7 +61,9 @@ def passed_main_ci(repo, sha):
 
 
 def can_skip(stage, env):
-    if env["GITHUB_EVENT_NAME"] != "push":
+    dispatch = (stage == "release" and env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
+                and env.get("PUBLISH") == "true")
+    if env["GITHUB_EVENT_NAME"] != "push" and not dispatch:
         return False
     head = git("rev-parse", "HEAD").decode().strip()
     if head != env["GITHUB_SHA"]:

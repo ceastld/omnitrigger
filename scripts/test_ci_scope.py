@@ -40,6 +40,19 @@ class ScopeTests(unittest.TestCase):
             self.assertFalse(ci_scope.can_skip("release", TAG))
             self.assertFalse(ci_scope.can_skip("scripts", PUSH))
 
+    @patch("ci_scope.git", return_value=HEAD.encode())
+    @patch("ci_scope.passed_main_ci")
+    def test_publish_dispatch_reuses_only_verified_tag_commits(self, passed, _git):
+        dispatch = dict(TAG, GITHUB_EVENT_NAME="workflow_dispatch", PUBLISH="true")
+        passed.return_value = True
+        self.assertTrue(ci_scope.can_skip("release", dispatch))
+        passed.assert_called_once_with(REPO, HEAD)
+        for change in [dict(PUBLISH="false"), dict(GITHUB_REF="refs/heads/v0.3.5"),
+                       dict(GITHUB_EVENT_NAME="pull_request")]:
+            self.assertFalse(ci_scope.can_skip("release", dict(dispatch, **change)))
+        passed.return_value = False
+        self.assertFalse(ci_scope.can_skip("release", dispatch))
+
     @patch("ci_scope.passed_main_ci")
     def test_only_known_unrelated_changes_with_a_green_parent_skip_scripts(self, passed):
         def check(paths, parent=BASE, green=True):

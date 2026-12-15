@@ -1,6 +1,6 @@
 # 开源与发布检查
 
-桌面端目前只分发 Windows x64 开发预览版。日常 CI 与 `scripts/check.ps1` 共用格式、测试、Clippy、构建和示例配置检查。Linux CI 验证核心和同步服务，推送到 `main` 时还会构建 Linux x64 同步服务。独立的 Windows Release 工作流在版本标签推送后构建、打包并发布预览版。手动运行只生成 Actions 产物，不公开 Release。工作区 crate 均设 `publish = false`，没有发布到 crates.io。
+桌面端目前只分发 Windows x64 开发预览版。日常 CI 与 `scripts/check.ps1` 共用格式、测试、Clippy、构建和示例配置检查。Linux CI 验证核心和同步服务，推送到 `main` 时还会构建 Linux x64 同步服务。版本递增并通过 CI 后自动创建标签并启动 Windows Release。手动运行默认只生成 Actions 产物。工作区 crate 均设 `publish = false`，没有发布到 crates.io。
 
 ## 公开源码前
 
@@ -57,22 +57,25 @@ git diff --check
 [`Windows Release`](../.github/workflows/release.yml) 工作流固定生成 `x86_64-pc-windows-msvc` 发行包：
 
 - 普通分支推送运行日常 CI，始终执行 `scripts/check.ps1` 和 Linux 核心、同步测试。推送到 `main` 的单个提交如果只涉及文档、站点、设计、账号同步、指定的界面文件或本项目版本号，并且父提交已通过 `main` 推送检查，则省去脚本专项验收和 JS 引擎实验。具体范围见[检查脚本](../scripts/ci_scope.py)。手动运行 CI 可执行全部专项检查。
-- 手动运行 Windows Release 会重新执行基础检查，只构建并保留 Actions 产物，可先下载检查。
-- 推送 `v<版本>` 标签后，工作流核对标签与 Cargo 版本。只有同一提交已通过本仓库 `main` 推送触发的 CI，才会复用 `scripts/check.ps1` 的结果。无法核实时重新检查。
+- 手动运行 Windows Release 且不勾选 `publish` 会重新执行基础检查，只构建并保留 Actions 产物，可先下载检查。
+- 推送 `v<版本>` 标签或从标签运行并勾选 `publish` 时，工作流核对标签与 Cargo 版本。只有同一提交已通过本仓库 `main` 推送触发的 CI，才会复用 `scripts/check.ps1` 的结果。无法核实时重新检查。
 - 每次发布都重新构建发行包，执行窗口、安装、升级、卸载与配置保留测试，并收集许可。通过后，由单独的写权限作业核对标签提交和 ZIP 哈希，先上传草稿资产，再公开为预发布版。预发布版不标记为稳定版或 Latest。
 - 同一标签已有 Release（含草稿）时停止，不覆盖原资产。失败后先检查原因与草稿，修复代码通常使用新版本和新标签；不要静默移动已公开标签。
 - Actions 不改变仓库可见性，不创建其他平台安装包，不修改账单或自动启用付费 runner。
 
-面向用户的功能和修复完成后，默认递增补丁版本号并发布 Windows 预览版。先推送版本改动，等该提交的 CI 通过后，再为同一提交创建并推送标签。以下命令以首版为例。
+### 自动发布与恢复
+
+面向用户的功能和修复默认递增补丁版本号。一次推送包含 `Cargo.toml` 的工作区版本、根目录和 `tools/js-engine-probe` 的 `Cargo.lock` 本项目包版本，以及 `docs/releases/v<版本>.md`（标题含版本号并有正文）。推送到 `main` 即可。
+
+CI 比较整次推送前后的三段数字版本。仅版本递增时登记发布请求。PR 只校验，最后一条提交信息含 `[skip release]` 时暂缓。CI 全部通过且提交仍是 `main` 最新提交后，[Auto Release](../.github/workflows/auto-release.yml) 创建 `v<版本>` 并从该标签启动 Windows Release。无需手动推送标签。分别确认 CI、Auto Release 和 Windows Release 的结果。
+
+如果检查失败后另推了修复提交、主分支已前进或此前暂缓，先核对选定提交的 CI 和发行内容。标签尚不存在时，可为该提交手动推送匹配标签。若自动打标签成功但未启动构建，核对标签提交、无正在运行的发布及同名 Release 或草稿后，从该标签恢复。以下命令中的 `vX.Y.Z` 需替换成实际标签。
 
 ```powershell
-git push origin main
-# 等待上一步对应的 CI 通过
-git tag -a v0.1.0 -m "release: 发布 Windows 预览版 0.1.0"
-git push origin v0.1.0
+gh workflow run release.yml --ref vX.Y.Z -f publish=true
 ```
 
-后续版本先更新 `Cargo.toml` 的工作区版本、同步根目录和 `tools/js-engine-probe` 的 `Cargo.lock` 中本项目包版本，并编写对应发布说明，再创建匹配标签。发布后核对构建、发布、更新服务通知作业，以及公开 Release、资产文件名、大小和 SHA-256。
+发布后核对构建、发布、更新服务通知作业，以及公开 Release、资产文件名、大小和 SHA-256。
 
 ## 应用内更新契约
 
