@@ -37,13 +37,24 @@ pub struct Store {
     #[cfg_attr(not(windows), allow(dead_code))]
     config: PathBuf,
     #[cfg(windows)]
-    sessions: std::sync::Mutex<std::collections::BTreeMap<String, Entry>>,
+    sessions: std::sync::Mutex<Sessions>,
 }
 #[cfg(windows)]
 struct Entry {
     session: Option<owned::Session>,
     quarantined: bool,
 }
+#[cfg(windows)]
+const RECENT_EMPTY_LIMIT: usize = 32;
+
+#[cfg(windows)]
+#[derive(Default)]
+struct Sessions {
+    active: std::collections::BTreeMap<String, Entry>,
+    // 兼容取消后仍显式释放的调用者。只记 ID，不保留目录、句柄或删除权限。
+    recent_empty: std::collections::VecDeque<String>,
+}
+
 impl Store {
     /// 构造不读写文件；由应用显式共享同一实例，引用在本次应用进程内有效。
     pub fn new(config: PathBuf) -> Self {
@@ -52,7 +63,7 @@ impl Store {
             #[cfg(all(test, windows))]
             test_port: None,
             #[cfg(windows)]
-            sessions: std::sync::Mutex::new(std::collections::BTreeMap::new()),
+            sessions: std::sync::Mutex::new(Sessions::default()),
         }
     }
     fn execute(
@@ -223,16 +234,17 @@ impl Store {
                 .sessions
                 .lock()
                 .map_err(|_| before("capture_store_unavailable"))?;
-            if entries.len() >= 16 {
+            if entries.active.len() >= 16 {
                 return Err(before("capture_session_limit"));
             }
             if entries
+                .active
                 .values()
                 .any(|entry| entry.session.is_none() || entry.quarantined)
             {
                 return Err(before("capture_result_busy"));
             }
-            entries.insert(
+            entries.active.insert(
                 id.clone(),
                 Entry {
                     session: None,
@@ -244,13 +256,14 @@ impl Store {
             Ok(session) => session,
             Err(code) => {
                 if let Ok(mut entries) = self.sessions.lock() {
-                    entries.remove(&id);
+                    entries.active.remove(&id);
                 }
                 return Err(before(code));
             }
         };
         let mut quarantined = false;
         let mut capture_submitted = false;
+        let mut reported_not_started = false;
         let outcome = (|| -> Result<Value, &'static str> {
             check(cancellation, end)?;
             let left = milliseconds(end)?;
@@ -294,6 +307,7 @@ impl Store {
             check(cancellation, end)?;
             let receipt = protocol::terminal(&id, captured.code, &captured.stdout)?;
             if receipt.status != "completed" {
+                reported_not_started = receipt.image_effect_state == "not_started";
                 return Ok(result(
                     &id,
                     &receipt.status,
@@ -337,20 +351,31 @@ impl Store {
                 None,
             ),
         };
-        // 报错仍返回请求 ID，可显式释放；无法确认 Job 清理时隔离，不能删除潜在活动产物。
+        // 未能确认进程清理时仍隔离会话。取消和失败都不能仅凭没有图片回执归还名额。
         let mut entries = self
             .sessions
             .lock()
             .map_err(|_| fault(CAPTURE, "capture_store_unavailable", "unknown"))?;
-        entries.insert(
-            id,
-            Entry {
-                session: Some(session),
-                quarantined,
-            },
-        );
         // 发布注册表可能等待另一次显式释放；返回前再次核对同一单调期限。
-        if let Err(code) = check(cancellation, end) {
+        let empty =
+            !quarantined && (!capture_submitted || reported_not_started) && session.image_absent();
+        let final_check = check(cancellation, end);
+        if empty && (!capture_submitted || final_check.is_ok()) {
+            entries.active.remove(&id);
+            if entries.recent_empty.len() >= RECENT_EMPTY_LIMIT {
+                entries.recent_empty.pop_front();
+            }
+            entries.recent_empty.push_back(id);
+        } else {
+            entries.active.insert(
+                id,
+                Entry {
+                    session: Some(session),
+                    quarantined,
+                },
+            );
+        }
+        if let Err(code) = final_check {
             let request_id = value["requestId"]
                 .as_str()
                 .ok_or_else(|| fault(CAPTURE, "capture_store_unavailable", "unknown"))?;
@@ -387,7 +412,17 @@ impl Store {
             .lock()
             .map_err(|_| fault(RELEASE, "capture_store_unavailable", "not_started"))?;
         check(cancellation, end).map_err(|code| fault(RELEASE, code, "not_started"))?;
+        let released = || {
+            Ok(
+                json!({"released":true,"requestId":id,"scope":"owned_png_file","sessionDirectoryRetained":true}),
+            )
+        };
+        if let Some(index) = entries.recent_empty.iter().position(|recent| recent == id) {
+            entries.recent_empty.remove(index);
+            return released();
+        }
         let entry = entries
+            .active
             .get_mut(id)
             .ok_or_else(|| fault(RELEASE, "capture_result_missing", "not_started"))?;
         if entry.quarantined || entry.session.is_none() {
@@ -409,10 +444,8 @@ impl Store {
                     },
                 )
             })?;
-        entries.remove(id);
-        Ok(
-            json!({"released":true,"requestId":id,"scope":"owned_png_file","sessionDirectoryRetained":true}),
-        )
+        entries.active.remove(id);
+        released()
     }
 }
 #[cfg(windows)]
@@ -488,3 +521,222 @@ impl<H: NativeHost> NativeHost for WithRaiShotResult<H> {
 #[cfg(all(test, windows))]
 #[path = "raishot_result_service_tests.rs"]
 mod service_tests;
+
+#[cfg(all(test, windows))]
+mod empty_session_tests {
+    use super::*;
+    use omnitrigger_windows::{
+        ProcessCaptureControl as Control, ProcessCaptureFailure as Failure,
+        ProcessCaptureOptions as Options, ProcessCaptureResult as Captured,
+    };
+    use sha2::{Digest, Sha256};
+    use std::{fs, io::Write, path::Path};
+
+    // 仅模拟启动端口。请求 ID、会话目录、文件句柄、校验与释放均由实际 Store 处理。
+    enum Port<'a> {
+        Cancel,
+        Failed,
+        Uncertain,
+        Occupied,
+        Invalid,
+        Complete,
+        Late(&'a CancellationToken),
+        Quarantined,
+    }
+
+    impl LaunchPort for Port<'_> {
+        fn locate(&self, config: &Path) -> Result<PathBuf, &'static str> {
+            Ok(config.to_owned())
+        }
+
+        fn capture(
+            &self,
+            _: &str,
+            args: &[String],
+            _: &Options,
+            _: &mut dyn FnMut() -> Control,
+        ) -> Result<Captured, Failure> {
+            let reply = |code, value: Value| {
+                Ok(Captured {
+                    code,
+                    stdout: value.to_string(),
+                    stderr: String::new(),
+                })
+            };
+            if args[0] == "--capture-result-capabilities" {
+                return reply(
+                    0,
+                    json!({
+                        "protocol":"raishot.capture-result-json","version":1,
+                        "command":"--capture-result-json","in_process":true,"max_lifetime_ms":30000,
+                        "max_png_bytes":67108864,"max_pixels":32000000,"image_transport":"owned_png_file"
+                    }),
+                );
+            }
+            assert_eq!(args[0], "--capture-result-json");
+            let mut receipt = json!({
+                "protocol":"raishot.capture-result-json","version":1,"request_id":args[2],
+                "completion_scope":"png_file_only","status":"cancelled","image":null,
+                "error_code":"user_cancelled","image_effect_state":"not_started",
+                "automatic_clipboard_written":false,"automatic_history_added":false,
+                "source_auto_adsorb_verified":false,"retention":"caller_owned_until_explicit_release",
+                "warning_code":null
+            });
+            let path = Path::new(&args[4]).join("image.png");
+            match self {
+                Self::Cancel => {}
+                Self::Failed => {
+                    receipt["status"] = json!("failed");
+                    receipt["error_code"] = json!("capture_failed");
+                }
+                Self::Uncertain => receipt["image_effect_state"] = json!("unknown"),
+                Self::Invalid => receipt["request_id"] = json!("bad"),
+                Self::Occupied => create_file(&path, b"unverified"),
+                Self::Complete | Self::Late(_) => {
+                    let png: &[u8] = &[
+                        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1,
+                        0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84,
+                        120, 156, 99, 16, 84, 50, 254, 15, 0, 2, 20, 1, 102, 4, 224, 222, 127, 0,
+                        0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+                    ];
+                    create_file(&path, png);
+                    receipt["status"] = json!("completed");
+                    receipt["error_code"] = Value::Null;
+                    receipt["image_effect_state"] = json!("confirmed");
+                    receipt["image"] = json!({
+                        "file_name":"image.png","format":"png","width":1,"height":1,
+                        "byte_length":png.len().to_string(),"sha256":format!("{:x}", Sha256::digest(png))
+                    });
+                    if let Self::Late(token) = self {
+                        token.cancel();
+                    }
+                    return reply(0, receipt);
+                }
+                Self::Quarantined => {
+                    return Err(Failure {
+                        code: "process_cleanup_failed",
+                        message: "未能确认清理",
+                        effect_state: "not_started",
+                    });
+                }
+            }
+            reply(1, receipt)
+        }
+    }
+
+    fn create_file(path: &Path, bytes: &[u8]) {
+        fs::File::create_new(path)
+            .unwrap()
+            .write_all(bytes)
+            .unwrap();
+    }
+
+    fn fixture() -> (tempfile::TempDir, Store) {
+        let parent = std::env::temp_dir();
+        crate::plugin_install::ensure_plain_ancestors(&parent).unwrap();
+        let root = tempfile::tempdir_in(parent).unwrap();
+        let program = root.path().join("fake.exe");
+        create_file(&program, b"not an executable");
+        (root, Store::new(program))
+    }
+
+    fn png(root: &tempfile::TempDir, id: &str) -> PathBuf {
+        root.path()
+            .join("raishot-results")
+            .join(format!("capture-{id}"))
+            .join("image.png")
+    }
+
+    #[test]
+    fn cancelled_sessions_return_capacity_and_legacy_release_never_reopens_png() {
+        let (root, store) = fixture();
+        let token = CancellationToken::new();
+        let mut ids = Vec::new();
+        for _ in 0..=RECENT_EMPTY_LIMIT {
+            let r = store
+                .capture_with_port(30_000, &token, None, &Port::Cancel)
+                .unwrap();
+            assert_eq!(r["status"], "cancelled");
+            ids.push(r["requestId"].as_str().unwrap().to_owned());
+        }
+        let r = store
+            .capture_with_port(30_000, &token, None, &Port::Failed)
+            .unwrap();
+        assert_eq!(r["status"], "failed");
+        let entries = store.sessions.lock().unwrap();
+        assert!(entries.active.is_empty());
+        assert_eq!(entries.recent_empty.len(), RECENT_EMPTY_LIMIT);
+        drop(entries);
+        assert_eq!(
+            store.release(&ids[0], &token, None).unwrap_err().code,
+            "capture_result_missing"
+        );
+        let id = &ids[16];
+        let path = png(&root, id);
+        create_file(&path, b"late file");
+        assert_eq!(
+            store.release(id, &token, None).unwrap(),
+            json!({"released":true,"requestId":id,"scope":"owned_png_file","sessionDirectoryRetained":true})
+        );
+        assert_eq!(fs::read(path).unwrap(), b"late file");
+        assert_eq!(
+            store.release(id, &token, None).unwrap_err().code,
+            "capture_result_missing"
+        );
+    }
+
+    #[test]
+    fn uncertain_verified_quarantined_and_late_files_stay_registered() {
+        let (root, store) = fixture();
+        let token = CancellationToken::new();
+        let late = CancellationToken::new();
+        for (port, control, effect) in [
+            (Port::Uncertain, &token, "unknown"),
+            (Port::Invalid, &token, "unknown"),
+            (Port::Occupied, &token, "not_started"),
+            (Port::Complete, &token, "confirmed"),
+            (Port::Late(&late), &late, "unknown"),
+            (Port::Quarantined, &token, "not_started"),
+        ] {
+            let r = store
+                .capture_with_port(30_000, control, None, &port)
+                .unwrap();
+            let id = r["requestId"].as_str().unwrap();
+            assert_eq!(r["imageEffectState"], effect);
+            let entries = store.sessions.lock().unwrap();
+            assert!(entries.recent_empty.is_empty());
+            let entry = entries.active.get(id).unwrap();
+            assert_eq!(entry.quarantined, matches!(port, Port::Quarantined));
+            assert!(entry.session.is_some());
+            drop(entries);
+            if matches!(port, Port::Occupied | Port::Late(_) | Port::Complete) {
+                assert!(png(&root, id).is_file());
+            }
+        }
+        assert_eq!(
+            store
+                .capture_with_port(30_000, &token, None, &Port::Cancel)
+                .unwrap_err()
+                .code,
+            "capture_result_busy"
+        );
+    }
+
+    #[test]
+    fn unknown_results_still_exhaust_the_active_limit() {
+        let (_root, store) = fixture();
+        let token = CancellationToken::new();
+        for _ in 0..16 {
+            store
+                .capture_with_port(30_000, &token, None, &Port::Uncertain)
+                .unwrap();
+        }
+        assert_eq!(
+            store
+                .capture_with_port(30_000, &token, None, &Port::Cancel)
+                .unwrap_err()
+                .code,
+            "capture_session_limit"
+        );
+    }
+}

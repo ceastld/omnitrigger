@@ -131,6 +131,14 @@ impl Session {
     pub fn path(&self) -> PathBuf {
         self.directory.join("image.png")
     }
+    /// 仅供已经确认未开始写图的会话归还名额。任何同名项或访问错误均保留会话。
+    pub(super) fn image_absent(&self) -> bool {
+        self.image.is_none()
+            && matches!(
+                fs::symlink_metadata(self.path()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound
+            )
+    }
     pub fn verify(
         &mut self,
         image: &Image,

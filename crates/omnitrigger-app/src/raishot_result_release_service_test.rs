@@ -122,7 +122,7 @@ fn node_service_raishot_capture_then_release_removes_owned_png_and_registration(
         release_id: Mutex::new(None),
     });
     assert!(Arc::ptr_eq(&store, &host.inner.store));
-    assert!(store.sessions.lock().unwrap().is_empty());
+    assert!(store.sessions.lock().unwrap().active.is_empty());
     let service = ActionService::new(catalog, runtimes);
     let began = Instant::now();
     *host.submitted_at.lock().unwrap() = Some(began);
@@ -183,7 +183,7 @@ fn node_service_raishot_capture_then_release_removes_owned_png_and_registration(
     assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
     let directory_path = fs::canonicalize(&directory).unwrap();
     {
-        let entries = store.sessions.lock().unwrap();
+        let entries = &store.sessions.lock().unwrap().active;
         assert_eq!(entries.len(), 1);
         let entry = entries.get(&request_id).expect("生产Store已登记捕获引用");
         assert!(!entry.quarantined);
@@ -229,7 +229,7 @@ fn node_service_raishot_capture_then_release_removes_owned_png_and_registration(
     assert!(fs::read_dir(&directory).unwrap().next().is_none());
     assert!(Arc::ptr_eq(&store, &host.inner.store));
     {
-        let entries = store.sessions.lock().unwrap();
+        let entries = &store.sessions.lock().unwrap().active;
         assert!(
             !entries.contains_key(&request_id),
             "显式释放必须移除原注册引用"
