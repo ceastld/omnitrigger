@@ -1,5 +1,8 @@
 //! 只呈现动作并提交请求的浮动面板；具体执行交给应用层。
 
+mod scope;
+pub(crate) use scope::{scope_label, PanelApplication, PanelTarget};
+
 use std::sync::mpsc::{SyncSender, TrySendError};
 
 use gpui::{
@@ -13,6 +16,7 @@ use crate::{
     event_bridge::UiWake,
     message_input::MessageInput,
     theme::{self, button, hsla, icon, keycap, plus, rgb, small, Cap, CapSize, CapTone, Tone},
+    Listener,
 };
 
 /// 面板固定宽度；高度随动作行数变化，见 [`panel_size`]。
@@ -20,6 +24,7 @@ pub const PANEL_WIDTH: f32 = 552.;
 const COLUMNS: usize = 3;
 const MAX_ROWS: usize = 4;
 const HEADER_HEIGHT: f32 = 56.;
+const APPLICATION_HEIGHT: f32 = 42.;
 const FOOTER_HEIGHT: f32 = 46.;
 const GRID_PADDING: f32 = 12.;
 const TILE_HEIGHT: f32 = 100.;
@@ -31,8 +36,9 @@ const SEARCH_IDLE: &str = "点击此处筛选动作";
 const SEARCH_TYPING: &str = "输入以筛选动作…";
 
 pub enum PanelRequest {
-    Run(u64),
+    Run(u64, PanelTarget),
     Configure,
+    NewScene(PanelApplication),
     Close,
 }
 
@@ -56,6 +62,7 @@ pub enum PanelState {
 #[derive(Clone)]
 pub struct PanelItem {
     pub id: u64,
+    pub scope: Option<String>,
     pub title: String,
     pub caps: Vec<Cap>,
     pub kind: PanelKind,
@@ -67,10 +74,11 @@ pub struct PanelItem {
 }
 
 /// 页脚未选中动作时显示的监听状态与呼出组合。
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct PanelContext {
-    pub paused: bool,
+    pub(super) listener: Listener,
     pub shortcuts: Vec<Vec<Cap>>,
+    pub target: PanelTarget,
 }
 
 /// 窗口的逻辑尺寸。超过四行后在网格内滚动；筛选不改变尺寸，避免输入时窗口跳动。
@@ -82,18 +90,44 @@ pub fn panel_size(item_count: usize) -> (f32, f32) {
         GRID_PADDING * 2. + rows * TILE_HEIGHT + (rows - 1.) * TILE_GAP
     };
     // 外框上下各 1px。
-    (PANEL_WIDTH, HEADER_HEIGHT + body + FOOTER_HEIGHT + 2.)
+    (
+        PANEL_WIDTH,
+        HEADER_HEIGHT + APPLICATION_HEIGHT + body + FOOTER_HEIGHT + 2.,
+    )
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Group {
+    #[default]
+    All,
+    Scoped,
+    Global,
+}
+
+impl Group {
+    fn includes(self, item: &PanelItem) -> bool {
+        match self {
+            Self::All => true,
+            Self::Scoped => item.scope.is_some(),
+            Self::Global => item.scope.is_none(),
+        }
+    }
 }
 
 /// 按标题、动作说明和组合文字做不区分大小写的包含匹配，返回原顺序中的下标。
-pub fn filter_items(items: &[PanelItem], query: &str) -> Vec<usize> {
+fn filter_items(items: &[PanelItem], group: Group, query: &str) -> Vec<usize> {
     let query = query.trim().to_lowercase();
     items
         .iter()
         .enumerate()
+        .filter(|(_, item)| group.includes(item))
         .filter(|(_, item)| {
             query.is_empty()
                 || item.title.to_lowercase().contains(&query)
+                || item
+                    .scope
+                    .as_ref()
+                    .is_some_and(|label| label.to_lowercase().contains(&query))
                 || item.detail.to_lowercase().contains(&query)
                 || item
                     .caps
@@ -254,6 +288,7 @@ pub struct TriggerPanel {
     focus: FocusHandle,
     search: Entity<MessageInput>,
     query: String,
+    group: Group,
     /// 当前筛选结果，元素为 `items` 下标。
     visible_items: Vec<usize>,
     /// 键盘选中项，元素为 `visible_items` 下标。
@@ -314,7 +349,7 @@ impl TriggerPanel {
             let _ = closing_view.update(cx, |view, _| view.dismiss(window, HideCause::Close));
             false
         });
-        let visible_items = filter_items(&items, "");
+        let visible_items = filter_items(&items, Group::All, "");
         Self {
             items,
             context,
@@ -324,6 +359,7 @@ impl TriggerPanel {
             focus,
             search,
             query: String::new(),
+            group: Group::All,
             visible_items,
             selected: None,
             hovered: None,
@@ -355,7 +391,9 @@ impl TriggerPanel {
             input.set_placeholder(placeholder);
             input.set_text("", cx);
         });
-        self.set_query(String::new());
+        self.group = Group::All;
+        self.query.clear();
+        self.visible_items = filter_items(&self.items, self.group, "");
         self.selected = None;
         self.hovered = None;
         self.smooth_scroll.cancel("panel-items");
@@ -371,6 +409,29 @@ impl TriggerPanel {
 
     pub fn is_visible(&self) -> bool {
         self.visible
+    }
+
+    pub fn visible_target(&self) -> Option<PanelTarget> {
+        self.visible.then(|| self.context.target.clone())
+    }
+
+    pub fn active_target(&self, window: &Window) -> Option<PanelTarget> {
+        (self.visible && is_foreground(window)).then(|| self.context.target.clone())
+    }
+
+    /// 未激活的面板收不到失焦事件。切走原应用时收起，避免旧卡片留在新窗口之上。
+    pub fn dismiss_if_target_changed(&mut self, window: &mut Window) {
+        if !self.visible || self.closing || is_foreground(window) {
+            return;
+        }
+        if let (Some(original), Ok(current)) = (
+            self.context.target.window,
+            omnitrigger_windows::capture_shortcut_target(),
+        ) {
+            if current != original {
+                self.dismiss(window, HideCause::Focus);
+            }
+        }
     }
 
     pub fn diagnostics(&self) -> PanelDiagnostics {
@@ -467,6 +528,10 @@ impl TriggerPanel {
         error: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let selected = self
+            .selected
+            .and_then(|slot| self.visible_items.get(slot))
+            .map(|&index| self.items[index].id);
         if !self
             .items
             .iter()
@@ -478,10 +543,15 @@ impl TriggerPanel {
         self.items = items;
         self.context = context;
         self.error = error;
-        self.visible_items = filter_items(&self.items, &self.query);
-        self.selected = self
-            .selected
-            .filter(|&slot| slot < self.visible_items.len());
+        if !self.items.iter().any(|item| self.group.includes(item)) {
+            self.group = Group::All;
+        }
+        self.visible_items = filter_items(&self.items, self.group, &self.query);
+        self.selected = selected.and_then(|id| {
+            self.visible_items
+                .iter()
+                .position(|&index| self.items[index].id == id)
+        });
         if self
             .hovered
             .is_some_and(|id| !self.items.iter().any(|item| item.id == id))
@@ -496,7 +566,13 @@ impl TriggerPanel {
             return false;
         }
         self.query = query;
-        self.visible_items = filter_items(&self.items, &self.query);
+        self.reset_results();
+        true
+    }
+
+    fn reset_results(&mut self) {
+        self.hovered = None;
+        self.visible_items = filter_items(&self.items, self.group, &self.query);
         // 筛选时预选第一个可运行结果，Enter 可直接运行；清空后恢复未选中。
         self.selected = if self.query.trim().is_empty() {
             None
@@ -505,7 +581,6 @@ impl TriggerPanel {
         };
         self.smooth_scroll.cancel("panel-items");
         self.scroll.set_offset(point(px(0.), px(0.)));
-        true
     }
 
     fn dismiss(&mut self, window: &mut Window, cause: HideCause) {
@@ -521,8 +596,8 @@ impl TriggerPanel {
             return;
         }
         let cause = match request {
-            PanelRequest::Run(_) => HideCause::Run,
-            PanelRequest::Configure => HideCause::Configure,
+            PanelRequest::Run(..) => HideCause::Run,
+            PanelRequest::Configure | PanelRequest::NewScene(_) => HideCause::Configure,
             PanelRequest::Close => HideCause::Close,
         };
         match self.requests.try_send(request) {
@@ -541,6 +616,14 @@ impl TriggerPanel {
                 cx.notify();
             }
         }
+    }
+
+    fn run(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.request(
+            PanelRequest::Run(id, self.context.target.clone()),
+            window,
+            cx,
+        );
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -570,12 +653,12 @@ impl TriggerPanel {
                 if let Some(id) =
                     enter_target(&self.items, &self.visible_items, self.selected, &self.query)
                 {
-                    self.request(PanelRequest::Run(id), window, cx);
+                    self.run(id, window, cx);
                 }
             }
             PanelKey::Slot(slot) => {
                 if let Some(id) = ready_at(&self.items, &self.visible_items, slot) {
-                    self.request(PanelRequest::Run(id), window, cx);
+                    self.run(id, window, cx);
                 }
             }
         }
@@ -640,7 +723,7 @@ impl TriggerPanel {
                     .child(icon(Icon::Search, 14., theme::TEXT_FAINT))
                     .child(div().flex_1().min_w_0().child(self.search.clone())),
             )
-            .child(status_pill(self.context.paused))
+            .child(status_pill(self.context.listener))
             .child(
                 tool_button("panel-configure", Icon::Sliders, 16.)
                     .ml(px(2.))
@@ -653,6 +736,105 @@ impl TriggerPanel {
                     cx.listener(|this, _, window, _| this.dismiss(window, HideCause::Close)),
                 ),
             )
+    }
+
+    fn application_bar(&self, cx: &mut Context<Self>) -> Div {
+        let target = &self.context.target;
+        let application = &target.foreground;
+        let scoped = self
+            .items
+            .iter()
+            .filter(|item| item.scope.is_some())
+            .count();
+        let global = self.items.len() - scoped;
+        let mut label = application.label().to_owned();
+        if target.pointer.process.is_some() && target.pointer != *application {
+            label.push_str(&format!("  ·  指针 {}", target.pointer.label()));
+        }
+        div()
+            .flex_none()
+            .h(px(APPLICATION_HEIGHT))
+            .px(px(14.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .bg(rgb(theme::SIDEBAR))
+            .border_b_1()
+            .border_color(rgb(theme::DIVIDER))
+            .text_size(px(12.))
+            .text_color(rgb(theme::TEXT_MUTED))
+            .child(icon(Icon::Browser, 15., theme::TEXT_DIM))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(label.clone())
+                    .id("panel-application")
+                    .tooltip(theme::text_tooltip(label.into())),
+            )
+            .when(scoped > 0 && global > 0, |row| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .p(px(2.))
+                        .rounded(px(8.))
+                        .bg(rgb(theme::BACKGROUND))
+                        .children(
+                            [
+                                (Group::All, "全部".to_owned()),
+                                (Group::Scoped, format!("场景 {scoped}")),
+                                (Group::Global, format!("全局 {global}")),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, (group, label))| {
+                                theme::segment(
+                                    ("panel-group", i as u64),
+                                    label,
+                                    self.group == group,
+                                )
+                                .px(px(10.))
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        if this.group != group {
+                                            this.group = group;
+                                            this.reset_results();
+                                            cx.notify();
+                                        }
+                                    },
+                                ))
+                            }),
+                        ),
+                )
+            })
+            .when(scoped == 0 || global == 0, |row| {
+                row.child(div().flex_none().text_color(rgb(theme::TEXT_DIM)).child(
+                    if scoped == 0 {
+                        format!("全局动作 {global}")
+                    } else {
+                        format!("场景动作 {scoped}")
+                    },
+                ))
+            })
+            .when(application.process.is_some(), |row| {
+                row.child(
+                    small(button("panel-new-scene", "新建场景", Tone::Ghost, true))
+                        .tooltip(theme::text_tooltip(
+                            "为当前应用新建场景，保存后可在触发器中选择".into(),
+                        ))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.request(
+                                PanelRequest::NewScene(this.context.target.foreground.clone()),
+                                window,
+                                cx,
+                            );
+                        })),
+                )
+            })
     }
 
     fn body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -683,13 +865,13 @@ impl TriggerPanel {
                         .text_size(px(14.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(theme::TEXT_SOFT))
-                        .child("还没有可运行的动作"),
+                        .child("当前应用没有匹配的动作"),
                 )
                 .child(
                     div()
                         .text_size(px(12.))
                         .text_color(rgb(theme::TEXT_DIM))
-                        .child("前往管理触发器，录制组合并配置动作。"),
+                        .child("在触发器中添加全局动作，或选择适用的应用场景。"),
                 )
                 .child(
                     small(button(
@@ -878,7 +1060,7 @@ impl TriggerPanel {
                             .border_color(rgb(theme::ACCENT_LINE))
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.request(PanelRequest::Run(id), window, cx);
+                        this.run(id, window, cx);
                     }))
             })
             .child(
@@ -888,6 +1070,17 @@ impl TriggerPanel {
                     .justify_between()
                     .gap(px(8.))
                     .child(badge)
+                    .when_some(item.scope.clone(), |row, label| {
+                        row.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(11.))
+                                .text_color(rgb(theme::ACCENT))
+                                .child(label),
+                        )
+                    })
                     .child(corner),
             )
             .child(
@@ -985,7 +1178,7 @@ impl TriggerPanel {
                         .child("关闭"),
                 );
         }
-        let left = if self.context.paused {
+        let left = if self.context.listener != Listener::Listening {
             div()
                 .flex_1()
                 .min_w_0()
@@ -998,7 +1191,7 @@ impl TriggerPanel {
                         .min_w_0()
                         .truncate()
                         .text_color(rgb(theme::RECORD_TEXT))
-                        .child("监听已暂停 · 组合不会触发，仍可点击动作"),
+                        .child("组合不会触发，仍可点击动作"),
                 )
         } else if self.context.shortcuts.is_empty() {
             div()
@@ -1006,7 +1199,7 @@ impl TriggerPanel {
                 .min_w_0()
                 .truncate()
                 .text_color(rgb(theme::TEXT_FAINT))
-                .child("尚未绑定呼出组合，可在主窗口录制")
+                .child("当前应用没有可用的呼出组合")
         } else {
             let mut row = div()
                 .flex_1()
@@ -1039,7 +1232,7 @@ impl TriggerPanel {
         let right = div().flex_none().flex().items_center().gap(px(6.));
         let right = if !self.query.is_empty() {
             right.child(hint_key("Esc")).child("清除筛选")
-        } else if self.context.paused && !self.was_active {
+        } else if self.context.listener != Listener::Listening && !self.was_active {
             // 暂停时输入采集不接管导航键，需要先点击筛选框让面板取得前台。
             right.child("点击筛选框后可用键盘")
         } else {
@@ -1062,14 +1255,18 @@ fn focus_ring() -> BoxShadow {
     }
 }
 
-fn status_pill(paused: bool) -> Div {
-    let (bg, line, dot, text, label) = if paused {
+fn status_pill(listener: Listener) -> Div {
+    let (bg, line, dot, text, label) = if listener != Listener::Listening {
         (
             theme::RECORD_BG,
             theme::RECORD_LINE,
             theme::RECORD,
             theme::RECORD_TEXT,
-            "已暂停",
+            if listener == Listener::Paused {
+                "已暂停"
+            } else {
+                "未监听"
+            },
         )
     } else {
         (
@@ -1212,6 +1409,7 @@ impl Render for TriggerPanel {
             .flex()
             .flex_col()
             .child(self.header(window, cx))
+            .child(self.application_bar(cx))
             .when_some(self.error.clone(), |el, error| {
                 el.child(
                     div()
@@ -1250,6 +1448,7 @@ mod tests {
     fn item(id: u64, title: &str, detail: &str, state: PanelState) -> PanelItem {
         PanelItem {
             id,
+            scope: None,
             title: title.into(),
             caps: vec![Cap {
                 label: "CapsLock".into(),
@@ -1267,11 +1466,11 @@ mod tests {
 
     #[test]
     fn panel_height_follows_rows_and_stops_growing_after_four() {
-        assert_eq!(panel_size(0), (552., 324.));
-        assert_eq!(panel_size(1), (552., 228.));
-        assert_eq!(panel_size(3), (552., 228.));
-        assert_eq!(panel_size(4), (552., 336.));
-        assert_eq!(panel_size(12), (552., 552.));
+        assert_eq!(panel_size(0), (552., 366.));
+        assert_eq!(panel_size(1), (552., 270.));
+        assert_eq!(panel_size(3), (552., 270.));
+        assert_eq!(panel_size(4), (552., 378.));
+        assert_eq!(panel_size(12), (552., 594.));
         assert_eq!(panel_size(40), panel_size(12));
     }
 
@@ -1287,12 +1486,32 @@ mod tests {
             ),
             item(3, "番茄钟提醒", "仅提示", PanelState::Disabled),
         ];
-        assert_eq!(filter_items(&items, ""), vec![0, 1, 2]);
-        assert_eq!(filter_items(&items, "  WT.EXE "), vec![1]);
-        assert_eq!(filter_items(&items, "raishot"), vec![0]);
-        assert_eq!(filter_items(&items, "截图"), vec![0]);
-        assert_eq!(filter_items(&items, "capslock"), vec![0, 1, 2]);
-        assert!(filter_items(&items, "备份").is_empty());
+        assert_eq!(filter_items(&items, Group::All, ""), vec![0, 1, 2]);
+        assert_eq!(filter_items(&items, Group::All, "  WT.EXE "), vec![1]);
+        assert_eq!(filter_items(&items, Group::All, "raishot"), vec![0]);
+        assert_eq!(filter_items(&items, Group::All, "截图"), vec![0]);
+        assert_eq!(filter_items(&items, Group::All, "capslock"), vec![0, 1, 2]);
+        assert!(filter_items(&items, Group::All, "备份").is_empty());
+    }
+
+    #[test]
+    fn group_and_text_share_the_order_used_by_digits_and_enter() {
+        let mut items = vec![
+            item(1, "浏览器提醒", "仅提示", PanelState::Disabled),
+            item(2, "标签页", "仅提示", PanelState::Ready),
+            item(3, "全局提醒", "仅提示", PanelState::Ready),
+        ];
+        for item in &mut items[..2] {
+            item.scope = Some("browser".into());
+        }
+        let scoped = filter_items(&items, Group::Scoped, "Browser");
+        assert_eq!(scoped, [0, 1]);
+        assert_eq!(ready_at(&items, &scoped, 0), None);
+        assert_eq!(enter_target(&items, &scoped, None, "browser"), Some(2));
+        let global = filter_items(&items, Group::Global, "提醒");
+        assert_eq!(ready_at(&items, &global, 0), Some(3));
+        assert!(filter_items(&items, Group::Global, "browser").is_empty());
+        assert_eq!(filter_items(&items, Group::All, "提醒"), [0, 2]);
     }
 
     #[test]
@@ -1336,7 +1555,7 @@ mod tests {
             item(12, "打开下载目录", "运行程序", PanelState::Ready),
             item(13, "导出日志", "运行程序", PanelState::Disabled),
         ];
-        let all = filter_items(&items, "");
+        let all = filter_items(&items, Group::All, "");
         assert_eq!(first_ready(&items, &all), Some(2));
         assert_eq!(enter_target(&items, &all, None, ""), None);
         assert_eq!(enter_target(&items, &all, Some(0), ""), None);
@@ -1345,8 +1564,11 @@ mod tests {
         assert_eq!(enter_target(&items, &all, Some(0), "运行"), None);
         assert_eq!(ready_at(&items, &all, 3), None);
         assert_eq!(ready_at(&items, &all, 8), None);
-        let filtered = filter_items(&items, "下载");
+        let filtered = filter_items(&items, Group::All, "下载");
         assert_eq!(ready_at(&items, &filtered, 0), Some(12));
-        assert_eq!(first_ready(&items, &filter_items(&items, "日志")), None);
+        assert_eq!(
+            first_ready(&items, &filter_items(&items, Group::All, "日志")),
+            None
+        );
     }
 }

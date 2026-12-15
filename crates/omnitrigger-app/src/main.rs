@@ -148,7 +148,7 @@ use theme::{
 };
 use trigger_panel::{
     panel_size, PanelContext, PanelDiagnostics, PanelItem, PanelKind, PanelRequest, PanelState,
-    TriggerPanel,
+    PanelTarget, TriggerPanel,
 };
 use wheel_workspace::DragWheelSession;
 use wheels::{WheelAccent, WheelActionRef, Wheels};
@@ -705,7 +705,7 @@ struct StartupOptions {
     text_history_ui_window: Option<isize>,
     panel: bool,
     wheel: Option<String>,
-    wheel_target: Option<omnitrigger_windows::ShortcutTarget>,
+    overlay_launch_target: Option<omnitrigger_windows::ShortcutTarget>,
     wheel_editor: bool,
     /// 是否安装输入 Hook；测试配置档默认不安装。
     listen: bool,
@@ -836,7 +836,7 @@ struct Workspace {
     wheel_requests: Receiver<WheelRequest>,
     wheel_sender: SyncSender<WheelRequest>,
     open_wheel_on_ready: Option<String>,
-    wheel_launch_target: Option<omnitrigger_windows::ShortcutTarget>,
+    overlay_launch_target: Option<omnitrigger_windows::ShortcutTarget>,
     drag_wheel_session: Option<DragWheelSession>,
     install_events: Option<Receiver<plugin_install::InstallEvent>>,
     raishot_install_origin: Option<Plugins>,
@@ -941,7 +941,7 @@ impl Workspace {
             text_history_ui_window,
             panel: open_panel,
             wheel: initial_wheel,
-            wheel_target: wheel_launch_target,
+            overlay_launch_target,
             wheel_editor,
             listen,
             test_profile,
@@ -1367,7 +1367,7 @@ impl Workspace {
             wheel_requests,
             wheel_sender,
             open_wheel_on_ready: initial_wheel,
-            wheel_launch_target,
+            overlay_launch_target,
             drag_wheel_session: None,
             install_events: None,
             raishot_install_origin: None,
@@ -1938,12 +1938,12 @@ impl Workspace {
         }
         for _ in 0..8 {
             match self.panel_requests.try_recv() {
-                Ok(PanelRequest::Run(id)) => {
+                Ok(PanelRequest::Run(id, target)) => {
                     // 请求提交后若面板已被再次呼出，执行截图前也先将其收起。
                     if let Some(panel) = self.panel {
                         let _ = panel.update(cx, |view, window, _| view.hide(window));
                     }
-                    self.fire(id, HitSource::Panel, cx);
+                    self.run_panel_action(id, target, cx);
                     changed = true;
                 }
                 Ok(PanelRequest::Configure) => {
@@ -1951,7 +1951,14 @@ impl Workspace {
                     self.page = Page::Triggers;
                     let _ = self
                         .main_window
-                        .update(cx, |_, window, _| window.activate_window());
+                        .update(cx, |_, window, _| reveal_workspace_window(window));
+                    changed = true;
+                }
+                Ok(PanelRequest::NewScene(application)) => {
+                    self.new_panel_scene(application, cx);
+                    let _ = self
+                        .main_window
+                        .update(cx, |_, window, _| reveal_workspace_window(window));
                     changed = true;
                 }
                 Ok(PanelRequest::Close) => changed = true,
@@ -1960,9 +1967,10 @@ impl Workspace {
         }
         let mut panel_visible = false;
         if let Some(panel) = self.panel {
-            if let Ok((snapshot, visible)) =
-                panel.update(cx, |view, _, _| (view.diagnostics(), view.is_visible()))
-            {
+            if let Ok((snapshot, visible)) = panel.update(cx, |view, window, _| {
+                view.dismiss_if_target_changed(window);
+                (view.diagnostics(), view.is_visible())
+            }) {
                 panel_visible = visible;
                 if snapshot != self.panel_diagnostics {
                     self.panel_diagnostics = snapshot;
@@ -1971,7 +1979,7 @@ impl Workspace {
             }
         }
         // 面板收起后撤销导航登记；输入采集另外核验窗口可见性，登记滞后也不会吞键。
-        if !panel_visible && self.panel_registered.take().is_some() {
+        if !panel_visible && self.panel_registered.take().is_some() && self.backend.is_some() {
             self.send(BackendCommand::SetPanelWindow(None));
         }
         for _ in 0..8 {
@@ -2347,12 +2355,16 @@ impl Workspace {
         }
         if self.open_panel_on_ready && (self.ready || self.backend.is_none()) {
             self.open_panel_on_ready = false;
-            self.toggle_panel(cx);
+            if let Some(target) = self.overlay_launch_target.take() {
+                self.open_overlay_after_launch(None, target, cx);
+            } else {
+                self.toggle_panel(cx);
+            }
         }
         if self.open_wheel_on_ready.is_some() && (self.ready || self.backend.is_none()) {
             if let Some(id) = self.open_wheel_on_ready.take() {
-                if let Some(target) = self.wheel_launch_target.take() {
-                    self.open_wheel_after_launch(id, target, cx);
+                if let Some(target) = self.overlay_launch_target.take() {
+                    self.open_overlay_after_launch(Some(id), target, cx);
                 } else {
                     self.open_wheel(&id, cx);
                 }
@@ -2670,11 +2682,10 @@ impl Workspace {
         cx.notify();
     }
 
-    fn panel_items(&self) -> Vec<PanelItem> {
-        self.triggers
-            .bindings()
-            .iter()
-            .filter(|b| !matches!(b.action, ActionSpec::ShowPanel))
+    fn panel_items(&self, target: &PanelTarget) -> Vec<PanelItem> {
+        target
+            .actions(self.triggers.bindings())
+            .into_iter()
             .map(|binding| {
                 let id = binding.spec.id;
                 let state = if !binding.enabled {
@@ -2694,6 +2705,7 @@ impl Workspace {
                 };
                 PanelItem {
                     id,
+                    scope: trigger_panel::scope_label(binding),
                     title: binding.message.clone(),
                     caps: caps_for(&binding.spec),
                     kind,
@@ -2707,32 +2719,37 @@ impl Workspace {
             .collect()
     }
 
-    fn panel_context(&self) -> PanelContext {
+    fn panel_context(&self, target: PanelTarget) -> PanelContext {
         PanelContext {
-            paused: self.paused,
+            listener: self.listener(),
             shortcuts: self
                 .triggers
                 .bindings()
                 .iter()
-                .filter(|b| matches!(b.action, ActionSpec::ShowPanel) && b.enabled)
+                .filter(|b| {
+                    matches!(b.action, ActionSpec::ShowPanel)
+                        && b.enabled
+                        && target.matches(&b.spec)
+                })
                 .map(|b| caps_for(&b.spec))
                 .collect(),
+            target,
         }
     }
 
     fn refresh_panel(&mut self, cx: &mut Context<Self>) {
         if let Some(panel) = self.panel {
-            match panel.update(cx, |view, _, _| view.is_visible()) {
-                Ok(true) => {}
-                Ok(false) => return,
+            let target = match panel.update(cx, |view, _, _| view.visible_target()) {
+                Ok(Some(target)) => target,
+                Ok(None) => return,
                 Err(_) => {
                     self.panel = None;
                     return;
                 }
-            }
+            };
             // 隐藏期间不重建卡片；open_panel 在 present 前总会提供最新快照。
-            let items = self.panel_items();
-            let context = self.panel_context();
+            let items = self.panel_items(&target);
+            let context = self.panel_context(target);
             let error = self
                 .action_error
                 .as_ref()
@@ -2758,8 +2775,8 @@ impl Workspace {
             }
             self.panel = None;
         }
-        let items = self.panel_items();
-        let context = self.panel_context();
+        let items = self.panel_items(&PanelTarget::default());
+        let context = self.panel_context(PanelTarget::default());
         let requests = self.panel_sender.clone();
         let ui_wake = self.ui_wake.clone();
         let (width, height) = panel_size(items.len());
@@ -3013,14 +3030,88 @@ impl Workspace {
         .detach();
     }
 
+    fn open_overlay_after_launch(
+        &mut self,
+        wheel: Option<String>,
+        target: omnitrigger_windows::ShortcutTarget,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = (self.wheel_generation, self.panel_show_generation);
+        let main_handle = self
+            .main_window
+            .update(cx, |_, window, _| {
+                HasWindowHandle::window_handle(&*window)
+                    .ok()
+                    .and_then(|handle| match handle.as_raw() {
+                        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+                        _ => None,
+                    })
+            })
+            .ok()
+            .flatten();
+        cx.spawn(async move |this, cx| {
+            let allowed = this
+                .update(cx, |this, _| {
+                    (this.wheel_generation, this.panel_show_generation) == generation
+                        && !this.recording
+                        && (wheel.is_none() || !this.paused)
+                })
+                .unwrap_or(false);
+            if !allowed {
+                return;
+            }
+            let still_original =
+                omnitrigger_windows::capture_shortcut_target().ok() == Some(target);
+            let startup_activated_main =
+                main_handle.is_some_and(omnitrigger_windows::is_foreground_window);
+            // 只收尾本程序启动时的隐式激活。用户已切到其他窗口时不抢前台。
+            let restored = if still_original {
+                Ok(true)
+            } else if startup_activated_main {
+                omnitrigger_windows::restore_shortcut_target(target)
+            } else {
+                Ok(false)
+            };
+            let _ = this.update(cx, |this, cx| {
+                if (this.wheel_generation, this.panel_show_generation) != generation {
+                    return;
+                }
+                match restored {
+                    Ok(true)
+                        if omnitrigger_windows::capture_shortcut_target().ok() == Some(target) =>
+                    {
+                        if let Some(id) = wheel {
+                            this.open_wheel(&id, cx);
+                        } else {
+                            this.open_panel(PanelBehavior::Toggle, None, Some(target), None, cx);
+                        }
+                    }
+                    // 面板按显示时的实际前台重新匹配，不能继续沿用启动前的卡片。
+                    _ if wheel.is_none() => this.toggle_panel(cx),
+                    Ok(_) => {
+                        this.status = "启动时前台已变化，请用呼出组合重试。".into();
+                    }
+                    Err(error) => {
+                        this.error = Some(error);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn toggle_panel(&mut self, cx: &mut Context<Self>) {
-        self.open_panel(PanelBehavior::Toggle, None, cx);
+        let target = omnitrigger_windows::capture_shortcut_target().ok();
+        self.open_panel(PanelBehavior::Toggle, None, target, None, cx);
     }
 
     fn open_panel(
         &mut self,
         behavior: PanelBehavior,
         timing: Option<HoldTrace>,
+        target: Option<omnitrigger_windows::ShortcutTarget>,
+        pointer: Option<(i32, i32)>,
         cx: &mut Context<Self>,
     ) {
         if self.recording {
@@ -3037,8 +3128,13 @@ impl Workspace {
                 return;
             }
         };
-        let items = self.panel_items();
-        let context = self.panel_context();
+        let target = panel
+            .update(cx, |view, window, _| view.active_target(window))
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| PanelTarget::capture(target, pointer, self.triggers.bindings()));
+        let items = self.panel_items(&target);
+        let context = self.panel_context(target);
         // 显示时按动作行数调整窗口高度；筛选不改变尺寸。
         let (panel_width, panel_height) = panel_size(items.len());
         let error = self.action_error.as_ref().map(|(_, text)| text.clone());
@@ -3150,8 +3246,11 @@ impl Workspace {
                                 .unwrap_or(false);
                             if visible {
                                 // 每次显示都重新登记，输入采集据此在面板未获前台时接管导航键。
-                                this.send(BackendCommand::SetPanelWindow(Some(handle)));
-                                this.panel_registered = Some(handle);
+                                if this.backend.is_some()
+                                    && this.send(BackendCommand::SetPanelWindow(Some(handle)))
+                                {
+                                    this.panel_registered = Some(handle);
+                                }
                             } else {
                                 this.panel_show_stats.last = "提交时面板已收起";
                             }
@@ -3181,6 +3280,25 @@ impl Workspace {
         }
     }
 
+    fn run_panel_action(&mut self, id: u64, target: PanelTarget, cx: &mut Context<Self>) {
+        let Some(binding) = self.binding(id) else {
+            return;
+        };
+        let checked = if target.matches(&binding.spec) {
+            target.check_window()
+        } else {
+            Err("面板打开后动作的应用范围已更改，请重新呼出面板。".to_owned())
+        };
+        match checked {
+            Ok(window) => self.fire_at(id, HitSource::Panel, None, Some(window), cx),
+            Err(reason) => {
+                self.action_error = Some((id, reason.clone()));
+                self.record_action_status(id, reason);
+            }
+        }
+    }
+
+    #[cfg(test)]
     fn fire(&mut self, id: u64, source: HitSource, cx: &mut Context<Self>) {
         self.fire_at(id, source, None, None, cx);
     }
@@ -3199,6 +3317,7 @@ impl Workspace {
             }
             if source == HitSource::Panel
                 && (matches!(binding.action, ActionSpec::ShowPanel)
+                    || !self.action_available(&binding.action)
                     || self.action_busy(id, &binding.action))
             {
                 return;
@@ -3227,7 +3346,7 @@ impl Workspace {
                 self.record_hit(caps, message, source);
             } else if matches!(action, ActionSpec::ShowPanel) {
                 self.record_hit(caps, message, source);
-                self.open_panel(panel_behavior, timing, cx);
+                self.open_panel(panel_behavior, timing, target, pointer, cx);
             } else if !matches!(action, ActionSpec::Notification) {
                 // 截图等动作可能立即采集屏幕，执行前不弹出自己的提示浮层。
                 self.record_hit(caps, message, source);
@@ -6160,7 +6279,7 @@ fn open_script_history_window(
                         text_history_ui_window: hwnd,
                         panel: false,
                         wheel: None,
-                        wheel_target: None,
+                        overlay_launch_target: None,
                         wheel_editor: false,
                         listen: false,
                         test_profile: None,
@@ -6473,11 +6592,12 @@ fn main() {
         ui_smoke,
         wheel: initial_wheel,
     } = WindowArguments::parse(&arguments).unwrap_or_else(|error| reject_cli_arguments(&error));
-    let preserve_foreground = initial_wheel.is_some() && !wheel_editor;
+    let preserve_foreground =
+        (initial_wheel.is_some() && !wheel_editor) || (open_panel && initial_wheel.is_none());
     let launch_target = if preserve_foreground || text_history_page {
         match omnitrigger_windows::capture_shortcut_target() {
             Ok(target) => Some(target),
-            Err(error) if preserve_foreground => {
+            Err(error) if initial_wheel.is_some() && !wheel_editor => {
                 eprintln!("{error}");
                 std::process::exit(1);
             }
@@ -6486,7 +6606,7 @@ fn main() {
     } else {
         None
     };
-    let wheel_launch_target = if preserve_foreground {
+    let overlay_launch_target = if preserve_foreground {
         launch_target
     } else {
         None
@@ -6620,7 +6740,7 @@ fn main() {
                                 text_history_ui_window,
                                 panel: open_panel && initial_wheel.is_none(),
                                 wheel: initial_wheel,
-                                wheel_target: wheel_launch_target,
+                                overlay_launch_target,
                                 wheel_editor,
                                 listen: profile_startup.listen,
                                 test_profile: profile_startup.test_name.clone(),

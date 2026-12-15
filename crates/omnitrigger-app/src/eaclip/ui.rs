@@ -288,7 +288,7 @@ fn isolated_extension_ui() {
                                     text_history_ui_window: None,
                                     panel: false,
                                     wheel: None,
-                                    wheel_target: None,
+                                    overlay_launch_target: None,
                                     wheel_editor: false,
                                     listen: false,
                                     test_profile: Some("EaClip 验证".into()),

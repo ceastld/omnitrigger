@@ -82,6 +82,12 @@ mod listener_owner;
 #[path = "pointer_context.rs"]
 mod pointer_context;
 
+/// 供浮窗显示前采样，复用输入后端的指针窗口判定，不改变输入目标。
+pub fn pointer_scene_context(point: (i32, i32)) -> (Option<String>, omnitrigger_core::WindowRole) {
+    let snapshot = pointer_context::sample_at(point);
+    (snapshot.name, snapshot.role)
+}
+
 #[path = "gesture_trail.rs"]
 mod gesture_trail;
 use gesture_trail::{GestureTrail, TrailEvent};

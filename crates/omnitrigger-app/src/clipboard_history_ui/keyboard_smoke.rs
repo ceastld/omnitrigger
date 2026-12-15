@@ -223,7 +223,7 @@ pub(crate) fn verify_profile_search(profile: crate::profiles::Startup) {
                                 text_history_ui_window: None,
                                 panel: false,
                                 wheel: None,
-                                wheel_target: None,
+                                overlay_launch_target: None,
                                 wheel_editor: false,
                                 listen: profile.listen,
                                 test_data: profile.test_data,

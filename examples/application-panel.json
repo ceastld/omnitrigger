@@ -1,0 +1,46 @@
+{
+  "version": 25,
+  "app_sets": {
+    "browsers": ["chrome.exe", "msedge.exe", "firefox.exe"]
+  },
+  "scenes": {
+    "browser": { "process_scope": { "allow": ["@browsers"] } },
+    "editor": { "process_scope": { "allow": ["Code.exe", "notepad.exe"] } }
+  },
+  "bindings": [
+    {
+      "id": 1,
+      "held": [{"kind": "key", "value": 20}],
+      "activation": {"kind": "press", "value": {"kind": "key", "value": 32}},
+      "message": "打开触发面板",
+      "enabled": true,
+      "action": {"kind": "show_panel"}
+    },
+    {
+      "id": 2,
+      "held": [{"kind": "key", "value": 20}],
+      "activation": {"kind": "press", "value": {"kind": "key", "value": 71}},
+      "message": "全局提醒",
+      "enabled": true,
+      "action": {"kind": "notification"}
+    },
+    {
+      "id": 3,
+      "held": [{"kind": "key", "value": 20}],
+      "activation": {"kind": "press", "value": {"kind": "key", "value": 75}},
+      "scene": "browser",
+      "message": "浏览器提醒",
+      "enabled": true,
+      "action": {"kind": "notification"}
+    },
+    {
+      "id": 4,
+      "held": [{"kind": "key", "value": 20}],
+      "activation": {"kind": "press", "value": {"kind": "key", "value": 75}},
+      "scene": "editor",
+      "message": "编辑器提醒",
+      "enabled": true,
+      "action": {"kind": "notification"}
+    }
+  ]
+}

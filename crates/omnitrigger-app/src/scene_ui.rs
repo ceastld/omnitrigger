@@ -7,7 +7,9 @@ use crate::{
     message_input::MessageInput,
     process_picker::{list_input, list_text},
     scenes::SceneDto,
-    section_title, settings, theme, Page, Workspace,
+    section_title, settings, theme,
+    trigger_panel::PanelApplication,
+    Page, Workspace,
 };
 use gpui::{div, prelude::*, px, App, Context, Div, Entity, Focusable, Window};
 
@@ -146,7 +148,88 @@ fn vertical() -> Div {
     div().flex().flex_col().gap(px(10.)).min_w_0()
 }
 
+fn panel_scene(
+    application: PanelApplication,
+    scenes: &crate::scenes::SceneDefinitions,
+) -> Option<(String, SceneDto)> {
+    use omnitrigger_core::WindowRole;
+    let (name, identity) = match application.role {
+        WindowRole::Desktop | WindowRole::Taskbar => (
+            application.role.as_str().to_owned(),
+            ProcessIdentityDto::ShellContext,
+        ),
+        _ => (application.process?, ProcessIdentityDto::Executable),
+    };
+    // @ 在配置中表示集合，不能将这样的进程名解释成已有集合。
+    if name.starts_with('@') {
+        return None;
+    }
+    let canonical = omnitrigger_core::canonical_process_name(&name)?;
+    let stem = canonical
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(28)
+        .collect::<String>();
+    let stem = stem.trim_matches('-');
+    let stem = if stem.is_empty() { "app" } else { stem };
+    let mut id = stem.to_owned();
+    let mut suffix = 2;
+    while scenes.contains_key(&id) {
+        id = format!("{stem}-{suffix}");
+        suffix += 1;
+    }
+    Some((
+        id,
+        SceneDto {
+            process_scope: ProcessScopeDto {
+                identity,
+                allow: vec![name],
+                deny: Vec::new(),
+            },
+            ..Default::default()
+        },
+    ))
+}
+
 impl Workspace {
+    pub(super) fn new_panel_scene(
+        &mut self,
+        application: PanelApplication,
+        cx: &mut Context<Self>,
+    ) {
+        if self.recording {
+            return;
+        }
+        self.open_application_rules(cx);
+        if self.application_rules.draft.is_some() {
+            self.application_rules.error =
+                Some("已保留正在编辑的规则，请先保存或取消，再从面板新建场景。".into());
+            return;
+        }
+        let Some(definitions) = &self.application_rules.definitions else {
+            return;
+        };
+        let Some((id, scene)) = panel_scene(application, &definitions.scenes) else {
+            self.application_rules.error =
+                Some("当前进程名无法直接用于场景，请手动选择应用。".into());
+            return;
+        };
+        self.application_rules.draft = Some(RuleDraft {
+            id: None,
+            new_id: Some(list_input("场景 ID", id, cx)),
+            fields: RuleFields::Scene(Box::new(SceneFields::new(scene, cx))),
+            confirm_delete: false,
+        });
+        self.application_rules.status = None;
+        cx.notify();
+    }
+
     pub(super) fn open_application_rules(&mut self, cx: &mut Context<Self>) {
         if self.recording {
             return;
@@ -375,7 +458,7 @@ impl Workspace {
             .child(
                 vertical()
                     .child(section_title("应用场景"))
-                    .child(caption("集中管理触发器和轮盘使用的应用规则。")),
+                    .child(caption("集中管理触发器、触发面板和轮盘使用的应用规则。")),
             )
             .child(
                 theme::button(
@@ -401,7 +484,7 @@ impl Workspace {
                     .items_center()
                     .gap(px(8.))
                     .child(caption(
-                        "在触发器详情中选择场景。多个场景可以复用同一组应用。",
+                        "在触发器详情中选择场景并保存，组合触发和面板卡片都会按场景匹配。",
                     ))
                     .child(
                         theme::button(
@@ -757,5 +840,39 @@ impl Workspace {
                     .child(caption("排除这些应用"))
                     .child(self.process_list(deny_id, &fields.deny, extras, cx)),
             )
+    }
+}
+
+#[cfg(test)]
+mod panel_scene_tests {
+    use super::*;
+    use omnitrigger_core::WindowRole;
+
+    #[test]
+    fn panel_scene_preserves_executable_and_suggests_an_unused_id() {
+        let scenes = [("my-tool".to_owned(), SceneDto::default())].into();
+        let app = PanelApplication {
+            process: Some("My Tool.EXE".into()),
+            role: WindowRole::Application,
+        };
+        let (id, scene) = panel_scene(app, &scenes).unwrap();
+        assert_eq!(id, "my-tool-2");
+        assert_eq!(scene.process_scope.allow, ["My Tool.EXE"]);
+        assert_eq!(scene.process_scope.identity, ProcessIdentityDto::Executable);
+        assert!(panel_scene(PanelApplication::default(), &scenes).is_none());
+    }
+
+    #[test]
+    fn panel_scene_uses_shell_role_instead_of_all_explorer_windows() {
+        let app = PanelApplication {
+            process: Some("explorer.exe".into()),
+            role: WindowRole::Desktop,
+        };
+        let (_, scene) = panel_scene(app, &Default::default()).unwrap();
+        assert_eq!(
+            scene.process_scope.identity,
+            ProcessIdentityDto::ShellContext
+        );
+        assert_eq!(scene.process_scope.allow, ["desktop"]);
     }
 }

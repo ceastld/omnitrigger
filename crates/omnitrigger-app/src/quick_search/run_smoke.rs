@@ -49,7 +49,7 @@ fn search_dispatches_once_and_returns_focus() {
                                 text_history_ui_window: None,
                                 panel: false,
                                 wheel: None,
-                                wheel_target: None,
+                                overlay_launch_target: None,
                                 wheel_editor: false,
                                 listen: false,
                                 test_profile: Some("搜索测试".into()),

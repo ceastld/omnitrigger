@@ -434,7 +434,7 @@ pub use workspace_instance::{WorkspaceInstance, WorkspacePage};
 #[cfg(windows)]
 mod wheel_window;
 #[cfg(windows)]
-pub use platform::Backend;
+pub use platform::{pointer_scene_context, Backend};
 
 /// 显示由本应用持有的隐藏提示窗口，保留输入焦点和原有扩展样式。
 #[cfg(windows)]
