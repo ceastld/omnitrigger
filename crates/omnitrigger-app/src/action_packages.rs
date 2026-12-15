@@ -20,6 +20,15 @@ pub fn root(config: &Path) -> PathBuf {
     config.with_file_name("actions")
 }
 
+pub(super) fn default_call(entry: &omnitrigger_actions::CatalogAction) -> ActionCall {
+    ActionCall {
+        package_id: entry.package_id.clone(),
+        action_id: entry.definition.id.clone(),
+        action_version: entry.definition.version,
+        input: serde_json::json!({}),
+    }
+}
+
 fn node_program() -> Option<PathBuf> {
     if let Some(program) = std::env::var_os("OMNITRIGGER_NODE").filter(|path| !path.is_empty()) {
         let path = PathBuf::from(program);
@@ -477,12 +486,7 @@ impl Workspace {
                 continue;
             }
             any = true;
-            let call = ActionCall {
-                package_id: entry.package_id.clone(),
-                action_id: entry.definition.id.clone(),
-                action_version: entry.definition.version,
-                input: serde_json::json!({}),
-            };
+            let call = default_call(entry);
             let hint = self.package_feedback.action_hint_for_call(&call);
             let hint_placement = self.package_feedback.action_hint_placement_for_call(&call);
             let reason = self.package_unavailable_reason(&call);
@@ -801,7 +805,7 @@ impl Workspace {
         })
     }
 
-    pub(super) fn poll_packages(&mut self) -> bool {
+    pub(super) fn poll_packages(&mut self, cx: &mut Context<Self>) -> bool {
         let mut changed = false;
         for _ in 0..8 {
             let Ok(event) = self.action_service.try_recv() else {
@@ -809,6 +813,7 @@ impl Workspace {
             };
             changed = true;
             self.package_feedback.apply(&event);
+            let from_search = event.outcome.is_terminal() && self.search_packages.remove(&event.id);
             let (message, failed) = match event.outcome {
                 ActionOutcome::Started => ("已开始".to_string(), false),
                 ActionOutcome::Succeeded { output: _ } => ("已完成，动作已返回结果".into(), false),
@@ -818,6 +823,9 @@ impl Workspace {
             let message = format!("动作包运行 {} · {message}", event.invocation_id);
             if failed {
                 self.action_error = Some((event.id, message.clone()));
+                if from_search {
+                    self.show_toast(Vec::new(), message.clone(), crate::HitSource::Search, cx);
+                }
             } else if self
                 .action_error
                 .as_ref()

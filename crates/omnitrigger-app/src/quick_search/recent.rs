@@ -310,12 +310,11 @@ impl RecentDestinations {
             | Destination::KnownFolder(_)
             | Destination::WindowsSetting { .. }
             | Destination::LocalFile { .. }
-            | Destination::OpenWindow(_) => return,
+            | Destination::OpenWindow(_)
+            | Destination::RunAction { .. } => return,
             Destination::TextHistoryQuery(_) => Destination::Page(Page::TextHistory),
             Destination::TriggerHistoryQuery(_) => Destination::Page(Page::History),
-            Destination::ActionLibraryQuery(_) | Destination::ActionLibraryEntry { .. } => {
-                Destination::Page(Page::Actions)
-            }
+            Destination::ActionLibraryQuery(_) => Destination::Page(Page::Actions),
             Destination::Wheel(_) | Destination::WheelSlot { .. } => {
                 Destination::Page(Page::Wheels)
             }

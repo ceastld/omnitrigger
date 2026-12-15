@@ -295,8 +295,16 @@ async fn exercise_profile_search(
     window
         .update(cx, |v, _, cx| {
             use crate::quick_search::Destination;
-            v.open_quick_search_destination(Destination::TextHistoryQuery("无匹配项".into()), cx);
-            v.open_quick_search_destination(Destination::TextHistoryQuery("test-only".into()), cx);
+            v.open_quick_search_destination(
+                Destination::TextHistoryQuery("无匹配项".into()),
+                None,
+                cx,
+            );
+            v.open_quick_search_destination(
+                Destination::TextHistoryQuery("test-only".into()),
+                None,
+                cx,
+            );
             assert!(v.text_history.queued_full_text);
         })
         .map_err(|e| e.to_string())?;

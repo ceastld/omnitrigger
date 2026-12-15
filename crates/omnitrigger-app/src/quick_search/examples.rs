@@ -2325,7 +2325,7 @@ pub(super) const EXAMPLES: &[Example] = &[
     },
     Example {
         icon: Icon::Grid,
-        title: "筛选动作库",
+        title: "搜索并运行动作",
         query: "动作: ",
     },
     Example {

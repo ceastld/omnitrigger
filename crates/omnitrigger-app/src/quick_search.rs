@@ -41,6 +41,8 @@ mod ratio_allocation;
 mod recent;
 mod rectangle;
 mod renminbi;
+#[cfg(all(test, windows))]
+mod run_smoke;
 mod scatter_plot;
 mod scientific;
 mod scope;
@@ -133,7 +135,7 @@ use local_files::{
     directory_query, DirectoryLoad, LocalFilesIndex, RecentFilePreviews, FOLDER_DEBOUNCE,
 };
 use matrix::{calculate_matrix, is_matrix_report, MatrixError};
-use omnitrigger_windows::{OpenWindow, ShellApp, ShortcutTarget};
+use omnitrigger_windows::{OpenWindow, ScriptTarget, ShellApp, ShortcutTarget};
 use open_windows::OpenWindowsIndex;
 use paper::{calculate_paper, PaperError};
 use path_tools::{path_component, path_csv_report, PathError};
@@ -430,10 +432,10 @@ pub(super) enum Destination {
     TextHistoryQuery(String),
     TriggerHistoryQuery(String),
     ActionLibraryQuery(String),
-    ActionLibraryEntry {
+    RunAction {
         title: String,
         provider: String,
-        filter: String,
+        action: Box<crate::ActionSpec>,
     },
 }
 
@@ -1971,6 +1973,13 @@ impl Results {
     }
 }
 
+fn search_hwnd(window: &Window) -> Option<isize> {
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        _ => None,
+    }
+}
+
 pub(super) fn request_foreground(
     search: WindowHandle<QuickSearch>,
     target: Option<ShortcutTarget>,
@@ -1978,12 +1987,7 @@ pub(super) fn request_foreground(
 ) {
     cx.spawn(async move |cx| {
         let hwnd = search
-            .update(cx, |_, window, _| {
-                match HasWindowHandle::window_handle(&*window).ok()?.as_raw() {
-                    RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
-                    _ => None,
-                }
-            })
+            .update(cx, |_, window, _| search_hwnd(window))
             .ok()
             .flatten();
         if let Some(hwnd) = hwnd {
@@ -2685,6 +2689,7 @@ fn read_selected_text_query(path: &str, format: FilePreviewFormat) -> Result<Str
 }
 
 pub(super) struct QuickSearch {
+    action_target: Option<ScriptTarget>,
     theme_mode: appearance::Mode,
     input: Entity<MessageInput>,
     input_revision: u64,
@@ -2723,11 +2728,14 @@ pub(super) struct QuickSearch {
 impl QuickSearch {
     pub(super) fn open(
         display: Option<DisplayId>,
+        target: Option<ShortcutTarget>,
         theme_mode: appearance::Mode,
         workspace: WeakEntity<Workspace>,
         index: SearchIndex,
         cx: &mut App,
     ) -> Result<WindowHandle<Self>, String> {
+        // 在搜索框取得焦点前记住原窗口和进程身份，不能在按下回车后重新猜目标。
+        let action_target = target.and_then(|target| ScriptTarget::capture(target).ok());
         let results = index.results("");
         let bounds = Bounds::centered(
             display,
@@ -2749,7 +2757,13 @@ impl QuickSearch {
                 is_minimizable: false,
                 ..Default::default()
             },
-            |window, cx| cx.new(|cx| Self::new(theme_mode, workspace, index, results, window, cx)),
+            |window, cx| {
+                cx.new(|cx| {
+                    let mut search = Self::new(theme_mode, workspace, index, results, window, cx);
+                    search.action_target = action_target;
+                    search
+                })
+            },
         )
         .map_err(|error| format!("无法打开快速搜索：{error}"))
     }
@@ -2816,6 +2830,7 @@ impl QuickSearch {
         window.focus(&input.focus_handle(cx));
         let previous_input = index.recent.last_input.borrow().clone();
         Self {
+            action_target: None,
             theme_mode,
             input,
             input_revision: 0,
@@ -3473,14 +3488,7 @@ impl QuickSearch {
             return;
         }
         if let Destination::OpenWindow(target) = destination {
-            let Some(hwnd) = window
-                .window_handle()
-                .ok()
-                .and_then(|handle| match handle.as_raw() {
-                    RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
-                    _ => None,
-                })
-            else {
+            let Some(hwnd) = search_hwnd(window) else {
                 return;
             };
             cx.spawn_in(window, async move |this, cx| {
@@ -3509,10 +3517,25 @@ impl QuickSearch {
             return;
         }
         let workspace = self.workspace.clone();
-        window.remove_window();
+        let search = if matches!(destination, Destination::RunAction { .. }) {
+            Some((
+                gpui::Window::window_handle(window),
+                self.action_target.take().zip(search_hwnd(window)),
+            ))
+        } else {
+            window.remove_window();
+            None
+        };
         cx.spawn(async move |_, cx| {
+            // 激活原窗口可能同步触发搜索框失焦和销毁，在窗口回调外处理。
+            let target = search.and_then(|(search, origin)| {
+                let restored = origin
+                    .filter(|(guard, hwnd)| guard.restore_foreground_if(*hwnd).unwrap_or(false));
+                let _ = cx.update_window(search, |_, window, _| window.remove_window());
+                restored.map(|(guard, _)| guard)
+            });
             let _ = workspace.update(cx, |workspace, cx| {
-                workspace.open_quick_search_destination(destination, cx)
+                workspace.open_quick_search_destination(destination, target, cx)
             });
         })
         .detach();
@@ -7269,9 +7292,9 @@ impl QuickSearch {
                                     };
                                     (Page::Actions.icon(), title.to_owned(), None)
                                 }
-                                Destination::ActionLibraryEntry {
+                                Destination::RunAction {
                                     title, provider, ..
-                                } => (Page::Actions.icon(), title.clone(), Some(provider.clone())),
+                                } => (Icon::Play, title.clone(), Some(provider.clone())),
                             };
                             let destination = destination.clone();
                             let selected = index == self.selected;
@@ -7309,6 +7332,7 @@ impl QuickSearch {
                                     .when(selected, |row| {
                                         let hint = match &destination {
                                             Destination::TextHistoryQuery(_) => "Enter 查找",
+                                            Destination::RunAction { .. } => "Enter 运行",
                                             Destination::KnownFolder(_) => "Tab 查找 · Enter 打开",
                                             Destination::OpenWindow(_) => "Enter 切换",
                                             Destination::LocalFile { path, .. }

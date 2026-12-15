@@ -252,7 +252,7 @@ fn should_refresh_workspace_for_backend_event(event: &BackendEvent, page: Page) 
 enum HistoryFilter {
     All,
     Real,
-    Panel,
+    Manual,
     Preview,
 }
 
@@ -268,6 +268,7 @@ enum HitSource {
     Input,
     Panel,
     Wheel,
+    Search,
     Preview,
 }
 
@@ -883,6 +884,7 @@ struct Workspace {
     toast_time: Option<Instant>,
     panel: Option<WindowHandle<TriggerPanel>>,
     quick_search: Option<WindowHandle<quick_search::QuickSearch>>,
+    search_packages: std::collections::HashSet<u64>,
     quick_search_recent: quick_search::RecentSearch,
     panel_prepared: bool,
     /// 已向输入采集登记的面板窗口；面板收起后撤销。
@@ -898,7 +900,7 @@ struct Workspace {
     panel_sender: SyncSender<PanelRequest>,
     main_window: AnyWindowHandle,
     open_panel_on_ready: bool,
-    panel_click_count: u64,
+    manual_run_count: u64,
     ui_smoke: bool,
     started: Instant,
     restarting: bool,
@@ -1432,6 +1434,7 @@ impl Workspace {
             toast_time: None,
             panel: None,
             quick_search: None,
+            search_packages: Default::default(),
             quick_search_recent: if mode.owns_input_engine() {
                 quick_search::RecentSearch::from_bindings_path(&settings::path())
             } else {
@@ -1450,7 +1453,7 @@ impl Workspace {
             panel_sender,
             main_window,
             open_panel_on_ready: open_panel,
-            panel_click_count: 0,
+            manual_run_count: 0,
             ui_smoke,
             started: Instant::now(),
             restarting: false,
@@ -1860,7 +1863,7 @@ impl Workspace {
         changed |= self.poll_browser_connector(cx);
         changed |= self.poll_update(cx);
         self.poll_account_sync(cx);
-        changed |= self.poll_packages();
+        changed |= self.poll_packages(cx);
         changed |= self.poll_script_editor();
         changed |= self.poll_browser_actions();
         for _ in 0..64 {
@@ -2800,7 +2803,8 @@ impl Workspace {
 
     fn open_quick_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let display = window.display(cx).map(|display| display.id());
-        if let Err(error) = self.show_quick_search(display, cx) {
+        let target = omnitrigger_windows::capture_shortcut_target().ok();
+        if let Err(error) = self.show_quick_search(display, target, cx) {
             self.error = Some(error);
             cx.notify();
         }
@@ -2809,6 +2813,7 @@ impl Workspace {
     fn show_quick_search(
         &mut self,
         display: Option<gpui::DisplayId>,
+        target: Option<omnitrigger_windows::ShortcutTarget>,
         cx: &mut Context<Self>,
     ) -> Result<Option<WindowHandle<quick_search::QuickSearch>>, String> {
         if self.recording || self.mode.history_only() {
@@ -2825,6 +2830,7 @@ impl Workspace {
         }
         let search = quick_search::QuickSearch::open(
             display,
+            target,
             self.theme_mode,
             cx.weak_entity(),
             quick_search::SearchIndex::from_workspace(self),
@@ -2834,9 +2840,45 @@ impl Workspace {
         Ok(Some(search))
     }
 
+    fn run_search_action(
+        &mut self,
+        action: ActionSpec,
+        target: Option<omnitrigger_windows::ScriptTarget>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if let Some(reason) = self.action_unavailable_reason(&action) {
+            return Err(reason);
+        }
+        let original = target
+            .ok_or("无法恢复搜索前的窗口，动作已取消。")?
+            .snapshot()?;
+        let target =
+            omnitrigger_windows::capture_matching_shortcut_target(original.window_handle as isize)?;
+        let id = self
+            .triggers
+            .allocate_id()
+            .map_err(|error| error.message())?;
+        if self.action_busy(id, &action) {
+            return Err("此动作仍在运行，请稍后重试。".to_owned());
+        }
+        self.dispatch_action_to(id, action, Some(target), cx);
+        if let Some((_, message)) = self
+            .action_error
+            .as_ref()
+            .filter(|(failed, _)| *failed == id)
+        {
+            return Err(message.clone());
+        }
+        if self.action_service.is_running(id) {
+            self.search_packages.insert(id);
+        }
+        Ok(())
+    }
+
     fn open_quick_search_destination(
         &mut self,
         destination: quick_search::Destination,
+        target: Option<omnitrigger_windows::ScriptTarget>,
         cx: &mut Context<Self>,
     ) {
         if self.recording || self.mode.history_only() {
@@ -2855,7 +2897,6 @@ impl Workspace {
         let action_filter = matches!(
             destination,
             quick_search::Destination::ActionLibraryQuery(_)
-                | quick_search::Destination::ActionLibraryEntry { .. }
         )
         .then(|| self.action_search.focus_handle(cx));
         self.quick_search_recent.destinations.record(&destination);
@@ -2888,8 +2929,31 @@ impl Workspace {
                 self.history_filter = HistoryFilter::All;
                 self.open_page(Page::History, cx);
             }
-            quick_search::Destination::ActionLibraryQuery(query)
-            | quick_search::Destination::ActionLibraryEntry { filter: query, .. } => {
+            quick_search::Destination::RunAction {
+                title,
+                provider,
+                action,
+            } => {
+                if self.legacy_close_requested {
+                    return;
+                }
+                let result = self.run_search_action(*action, target, cx);
+                match result {
+                    Ok(()) => self.record_hit(
+                        Vec::new(),
+                        format!("{provider} · {title}"),
+                        HitSource::Search,
+                    ),
+                    Err(reason) => self.show_message(
+                        Vec::new(),
+                        format!("{title} · {reason}"),
+                        HitSource::Search,
+                        cx,
+                    ),
+                }
+                return;
+            }
+            quick_search::Destination::ActionLibraryQuery(query) => {
                 self.open_page(Page::Actions, cx);
                 self.action_search.update(cx, |input, cx| {
                     input.set_text(query, cx);
@@ -3576,7 +3640,7 @@ impl Workspace {
                     return;
                 }
                 let target = target.or_else(|| omnitrigger_windows::capture_shortcut_target().ok());
-                match self.show_quick_search(None, cx) {
+                match self.show_quick_search(None, target, cx) {
                     Ok(Some(search)) => quick_search::request_foreground(search, target, cx),
                     Ok(None) => {}
                     Err(error) => {
@@ -3793,7 +3857,7 @@ impl Workspace {
     fn record_hit(&mut self, caps: Vec<Cap>, message: String, source: HitSource) {
         match source {
             HitSource::Input => self.trigger_count += 1,
-            HitSource::Panel | HitSource::Wheel => self.panel_click_count += 1,
+            HitSource::Panel | HitSource::Wheel | HitSource::Search => self.manual_run_count += 1,
             HitSource::Preview => {}
         }
         self.hits.push_front(Hit {
@@ -3813,6 +3877,16 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.record_hit(caps.clone(), message.clone(), source);
+        self.show_toast(caps, message, source, cx);
+    }
+
+    fn show_toast(
+        &mut self,
+        caps: Vec<Cap>,
+        message: String,
+        source: HitSource,
+        cx: &mut Context<Self>,
+    ) {
         self.toast_time = Some(Instant::now());
         let shown = Instant::now();
         if let Some(handle) = self.toast {
@@ -5386,7 +5460,10 @@ impl Workspace {
             let source_matches = match filter {
                 HistoryFilter::All => true,
                 HistoryFilter::Real => hit.source == HitSource::Input,
-                HistoryFilter::Panel => matches!(hit.source, HitSource::Panel | HitSource::Wheel),
+                HistoryFilter::Manual => matches!(
+                    hit.source,
+                    HitSource::Panel | HitSource::Wheel | HitSource::Search
+                ),
                 HistoryFilter::Preview => hit.source == HitSource::Preview,
             };
             source_matches && hit.matches_search(&query)
@@ -5396,6 +5473,7 @@ impl Workspace {
                 HitSource::Preview => ("测试", theme::TEXT_MUTED),
                 HitSource::Panel => ("面板", theme::RECORD),
                 HitSource::Wheel => ("轮盘", theme::VIOLET),
+                HitSource::Search => ("搜索", theme::ACCENT_2),
                 HitSource::Input => ("组合", theme::ACCENT),
             };
             list = list.child(
@@ -5489,7 +5567,7 @@ impl Workspace {
                         theme::segments()
                             .child(tab("filter-all", "全部", HistoryFilter::All))
                             .child(tab("filter-real", "组合", HistoryFilter::Real))
-                            .child(tab("filter-panel", "面板 / 轮盘", HistoryFilter::Panel))
+                            .child(tab("filter-panel", "手动运行", HistoryFilter::Manual))
                             .child(tab("filter-preview", "测试", HistoryFilter::Preview)),
                     ),
             )
@@ -5507,8 +5585,8 @@ impl Workspace {
                     .child(chip(
                         Icon::Panel,
                         theme::RECORD,
-                        thousands(self.panel_click_count),
-                        "面板 / 轮盘",
+                        thousands(self.manual_run_count),
+                        "手动运行",
                     ))
                     .child(chip(
                         Icon::Play,
@@ -5758,6 +5836,7 @@ impl Render for Toast {
                     match self.source {
                         HitSource::Panel => "面板",
                         HitSource::Wheel => "轮盘",
+                        HitSource::Search => "搜索",
                         _ => "测试",
                     },
                     if self.source == HitSource::Panel {
