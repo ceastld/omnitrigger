@@ -8,6 +8,14 @@ Node 异步入口为 `manage`，轻量同步模块入口为 `manage-script`。�
 
 动作 `toggle`（Node）或 `toggle-script`（轻量同步）通过无参 `ctx.ui.toggleHistory()` 切换同一个 API 历史窗口，调用文件为 [toggle-call.json](toggle-call.json) 和 [toggle-script-call.json](toggle-script-call.json)。无窗时使用本次动作的原目标打开并返回 `{opened:true}`；已有窗时只请求关闭该窗，确认自身采集停止并移除后返回 `{closed:true}`，关闭不需要新的外部目标。选择窗占用或历史窗正在关闭时返回 `ui_busy`，不会借重复切换自动重试清理。创建或关闭已开始后的取消、超时可能为 `unknown`，不应据此自动切换第二次。`open` / `open-script` 继续保持只打开的契约。
 
+### 采集与隐私
+
+Windows 下，单次采集与持续监听都会先检查[剪贴板标记](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats#cloud-clipboard-and-clipboard-history-formats)。来源设置了 `ExcludeClipboardContentFromMonitorProcessing`，或将 `CanIncludeInClipboardHistory` 设为 `0` 时，OmniTrigger 会跳过正文。历史标记存在但无法读取或值异常时也会跳过。单独禁止云上传不影响本地历史。
+
+动作临时复制文本时，可用 `ctx.clipboard.writeText(text, { excludeFromHistory: true })`。这不影响手动粘贴。显式调用下方的 `append` 会直接写入传入的文本。
+
+### 管理历史
+
 管理入口的输入必须明确选择一种模式，不接受其它参数：
 
 - `{"mode":"append","text":"原样保存的文本"}`：显式保存输入，不读取剪贴板。允许空文本与空白，最多 65536 UTF-16 单元，无 NUL 或坏代理项。连续重复由存储返回 `inserted:false`。

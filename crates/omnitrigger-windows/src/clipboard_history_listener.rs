@@ -6,6 +6,8 @@
 //! 本模块不自行启动监听、不落盘、不写剪贴板、不发送输入。
 #![cfg(any(windows, test))]
 
+use crate::clipboard_history_formats::Formats;
+use crate::clipboard_history_worker_protocol::SkipReason;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
@@ -91,6 +93,19 @@ enum Skip {
     Unsupported = 6,
 }
 
+impl From<SkipReason> for Skip {
+    fn from(reason: SkipReason) -> Self {
+        match reason {
+            SkipReason::Duplicate => Self::Duplicate,
+            SkipReason::Transient => Self::Transient,
+            SkipReason::Excluded => Self::Excluded,
+            SkipReason::Files => Self::Files,
+            SkipReason::Image => Self::Image,
+            SkipReason::Unsupported => Self::Unsupported,
+        }
+    }
+}
+
 enum Content {
     Text(String),
     Skip(Skip),
@@ -173,20 +188,12 @@ trait CaptureReader {
     ) -> Result<Observation, HistoryListenerError>;
 }
 
-#[derive(Clone, Copy, Default)]
-struct Formats {
-    transient: bool,
-    excluded: bool,
-    files: bool,
-    image: bool,
-    unicode: bool,
-}
-
 trait TextBackend {
     fn open(&mut self) -> Result<(), HistoryListenerError>;
     fn close(&mut self) -> Result<(), HistoryListenerError>;
     fn sequence(&mut self) -> u32;
     fn formats(&mut self) -> Formats;
+    fn read_policy(&mut self) -> Option<u32>;
     fn text(&mut self) -> Result<String, HistoryListenerError>;
 }
 
@@ -218,24 +225,14 @@ fn capture_with(
                 content: Content::Skip(Skip::Duplicate),
             });
         }
-        let formats = lease.backend.formats();
-        let reason = if formats.transient {
-            Some(Skip::Transient)
-        } else if formats.excluded {
-            Some(Skip::Excluded)
-        } else if formats.files {
-            Some(Skip::Files)
-        } else if formats.image {
-            Some(Skip::Image)
-        } else if !formats.unicode {
-            Some(Skip::Unsupported)
-        } else {
-            None
-        };
-        if let Some(reason) = reason {
+        if let Some(reason) = lease
+            .backend
+            .formats()
+            .skip_reason(|| lease.backend.read_policy())
+        {
             return Ok(Observation {
                 sequence,
-                content: Content::Skip(reason),
+                content: Content::Skip(reason.into()),
             });
         }
         let text = lease.backend.text()?;
@@ -425,6 +422,7 @@ pub use native::{
 #[cfg(windows)]
 mod native {
     use super::*;
+    use crate::clipboard_history_formats::RegisteredFormats;
     use std::ffi::c_void;
     use std::io::{Read, Write};
     use std::os::windows::{io::AsRawHandle, process::CommandExt};
@@ -438,8 +436,7 @@ mod native {
         System::{
             DataExchange::{
                 AddClipboardFormatListener, CloseClipboard, GetClipboardData,
-                GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
-                RegisterClipboardFormatW, RemoveClipboardFormatListener,
+                GetClipboardSequenceNumber, OpenClipboard, RemoveClipboardFormatListener,
             },
             LibraryLoader::GetModuleHandleW,
             Memory::{GlobalLock, GlobalSize, GlobalUnlock},
@@ -922,7 +919,7 @@ mod native {
             stop: &AtomicBool,
         ) -> Result<Observation, HistoryListenerError> {
             use crate::clipboard_history_worker::{
-                HistoryCaptureFailure as F, HistoryWorkerReply as R, HistoryWorkerSkip as S,
+                HistoryCaptureFailure as F, HistoryWorkerReply as R,
             };
             let mut state = self
                 .state
@@ -942,14 +939,7 @@ mod native {
                     sequence, reason, ..
                 } => Ok(Observation {
                     sequence,
-                    content: Content::Skip(match reason {
-                        S::Duplicate => Skip::Duplicate,
-                        S::Transient => Skip::Transient,
-                        S::Excluded => Skip::Excluded,
-                        S::Files => Skip::Files,
-                        S::Image => Skip::Image,
-                        S::Unsupported => Skip::Unsupported,
-                    }),
+                    content: Content::Skip(reason.into()),
                 }),
                 R::Failed { reason, .. } => Err(match reason {
                     F::ScopeMismatch => HistoryListenerError::ScopeMismatch,
@@ -1360,21 +1350,12 @@ mod native {
     }
 
     fn capture_text(previous: u32) -> Result<Observation, HistoryListenerError> {
-        let formats = [
-            w!("OmniTrigger.TransientClipboard.v1"),
-            w!("ExcludeClipboardContentFromMonitorProcessing"),
-            w!("PNG"),
-            w!("image/png"),
-        ]
-        .map(|name| unsafe { RegisterClipboardFormatW(name) });
-        if formats.contains(&0) {
-            return Err(HistoryListenerError::CaptureFailed);
-        }
+        let formats = RegisteredFormats::register().ok_or(HistoryListenerError::CaptureFailed)?;
         capture_with(&mut NativeText { formats }, previous)
     }
 
     struct NativeText {
-        formats: [u32; 4],
+        formats: RegisteredFormats,
     }
     impl TextBackend for NativeText {
         fn open(&mut self) -> Result<(), HistoryListenerError> {
@@ -1395,16 +1376,10 @@ mod native {
             unsafe { GetClipboardSequenceNumber() }
         }
         fn formats(&mut self) -> Formats {
-            let available = |format| unsafe { IsClipboardFormatAvailable(format) }.is_ok();
-            Formats {
-                transient: available(self.formats[0]),
-                excluded: available(self.formats[1]),
-                files: available(15),
-                image: [2, 3, 8, 14, 17, self.formats[2], self.formats[3]]
-                    .into_iter()
-                    .any(available),
-                unicode: available(13),
-            }
+            self.formats.available()
+        }
+        fn read_policy(&mut self) -> Option<u32> {
+            self.formats.read_policy()
         }
         fn text(&mut self) -> Result<String, HistoryListenerError> {
             let memory = HGLOBAL(
@@ -2031,6 +2006,8 @@ mod tests {
 
     struct MemoryClipboard {
         formats: Formats,
+        policy: Option<u32>,
+        policy_reads: usize,
         sequences: VecDeque<u32>,
         text: Result<String, HistoryListenerError>,
         open_error: Option<HistoryListenerError>,
@@ -2048,6 +2025,8 @@ mod tests {
                     unicode: true,
                     ..Default::default()
                 },
+                policy: None,
+                policy_reads: 0,
                 sequences: VecDeque::from([10, 10]),
                 text: Ok(value.into()),
                 open_error: None,
@@ -2075,6 +2054,10 @@ mod tests {
         fn formats(&mut self) -> Formats {
             self.formats
         }
+        fn read_policy(&mut self) -> Option<u32> {
+            self.policy_reads += 1;
+            self.policy
+        }
         fn text(&mut self) -> Result<String, HistoryListenerError> {
             self.reads += 1;
             assert!(!self.panic_on_read, "合成后端异常");
@@ -2095,6 +2078,30 @@ mod tests {
             panic!("预期文本");
         };
         assert_eq!(value, expected);
+    }
+
+    #[test]
+    fn history_policy_guards_the_one_shot_text_read() {
+        for (present, policy, allowed) in [
+            (false, None, true),
+            (true, Some(1), true),
+            (true, Some(0), false),
+            (true, Some(2), false),
+            (true, None, false),
+        ] {
+            let mut backend = MemoryClipboard::text("synthetic");
+            backend.formats.has_history_policy = present;
+            backend.policy = policy;
+            let observation = capture_with(&mut backend, 9).unwrap();
+            if allowed {
+                assert_text(observation, 10, "synthetic");
+            } else {
+                assert!(matches!(observation.content, Content::Skip(Skip::Excluded)));
+            }
+            assert_eq!(backend.policy_reads, usize::from(present));
+            assert_eq!(backend.reads, usize::from(allowed));
+            assert_eq!((backend.opened, backend.closed), (1, 1));
+        }
     }
 
     #[test]
@@ -2136,11 +2143,14 @@ mod tests {
         ] {
             let mut backend = MemoryClipboard::text("synthetic body must remain unread");
             backend.formats = formats;
+            backend.formats.has_history_policy = true;
+            backend.policy = Some(1);
             let observation = capture_with(&mut backend, 9).unwrap();
             let Content::Skip(reason) = observation.content else {
                 panic!("预期跳过");
             };
             assert_eq!(reason, expected);
+            assert_eq!(backend.policy_reads, 0);
             assert_eq!(backend.reads, 0);
             assert_eq!((backend.opened, backend.closed), (1, 1));
         }

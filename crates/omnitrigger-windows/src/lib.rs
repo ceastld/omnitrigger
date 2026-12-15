@@ -61,6 +61,8 @@ pub use shell_apps::{list_shell_apps, ShellApp, ShellFolder};
 
 #[cfg(windows)]
 mod clipboard_history_child_job;
+#[cfg(any(windows, test))]
+mod clipboard_history_formats;
 #[cfg(windows)]
 mod login_startup;
 #[cfg(windows)]

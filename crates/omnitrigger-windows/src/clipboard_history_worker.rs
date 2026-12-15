@@ -3,6 +3,7 @@
 //! 所有调用在后台执行；同步Win32创建进程等系统调用仍需原生验收，预算不代表性能。
 #![cfg(any(windows, test))]
 
+use crate::clipboard_history_formats::Formats;
 use crate::clipboard_history_worker_protocol as protocol;
 pub use protocol::{
     Budgets as HistoryWorkerBudgets, CaptureFailure as HistoryCaptureFailure,
@@ -395,6 +396,25 @@ struct Snapshot {
     content: SnapshotContent,
 }
 
+fn read_snapshot(
+    sequence: u32,
+    previous: u32,
+    formats: impl FnOnce() -> Formats,
+    read_policy: impl FnOnce() -> Option<u32>,
+    read_text: impl FnOnce() -> Result<String, protocol::CaptureFailure>,
+) -> Result<Snapshot, protocol::CaptureFailure> {
+    let skip = if sequence == previous {
+        Some(protocol::SkipReason::Duplicate)
+    } else {
+        formats().skip_reason(read_policy)
+    };
+    let content = match skip {
+        Some(reason) => SnapshotContent::Skip(reason),
+        None => SnapshotContent::Text(read_text()?),
+    };
+    Ok(Snapshot { sequence, content })
+}
+
 trait SnapshotSource {
     fn verify_scope(&mut self) -> Result<(), protocol::CaptureFailure>;
     fn capture(&mut self, previous: u32) -> Result<Snapshot, protocol::CaptureFailure>;
@@ -499,22 +519,19 @@ pub use native::{run_clipboard_history_worker_helper, ClipboardHistoryWorker};
 #[cfg(windows)]
 mod native {
     use super::*;
+    use crate::clipboard_history_formats::RegisteredFormats;
     use std::ffi::c_void;
     use std::os::windows::{io::AsRawHandle, process::CommandExt};
     use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
     use std::time::{Duration, Instant};
-    use windows::{
-        core::w,
-        Win32::{
-            Foundation::HGLOBAL,
-            System::{
-                DataExchange::{
-                    CloseClipboard, GetClipboardData, GetClipboardSequenceNumber,
-                    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
-                },
-                Memory::{GlobalLock, GlobalSize, GlobalUnlock},
-                Threading::GetCurrentThreadId,
+    use windows::Win32::{
+        Foundation::HGLOBAL,
+        System::{
+            DataExchange::{
+                CloseClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
             },
+            Memory::{GlobalLock, GlobalSize, GlobalUnlock},
+            Threading::GetCurrentThreadId,
         },
     };
 
@@ -842,21 +859,12 @@ mod native {
     struct NativeSource {
         expected: ClipboardScope,
         _scope: Scope,
-        formats: [u32; 4],
+        formats: RegisteredFormats,
     }
     impl NativeSource {
         fn new(expected: ClipboardScope) -> Result<Self, protocol::CaptureFailure> {
             let scope = enter_scope(&expected)?;
-            let formats = [
-                w!("OmniTrigger.TransientClipboard.v1"),
-                w!("ExcludeClipboardContentFromMonitorProcessing"),
-                w!("PNG"),
-                w!("image/png"),
-            ]
-            .map(|name| unsafe { RegisterClipboardFormatW(name) });
-            if formats.contains(&0) {
-                return Err(protocol::CaptureFailure::Backend);
-            }
+            let formats = RegisteredFormats::register().ok_or(protocol::CaptureFailure::Backend)?;
             Ok(Self {
                 expected,
                 _scope: scope,
@@ -865,31 +873,16 @@ mod native {
         }
         fn read_open(&mut self, previous: u32) -> Result<Snapshot, protocol::CaptureFailure> {
             let sequence = unsafe { GetClipboardSequenceNumber() };
-            let available = |format| unsafe { IsClipboardFormatAvailable(format) }.is_ok();
-            let skip = if sequence == previous {
-                Some(protocol::SkipReason::Duplicate)
-            } else if available(self.formats[0]) {
-                Some(protocol::SkipReason::Transient)
-            } else if available(self.formats[1]) {
-                Some(protocol::SkipReason::Excluded)
-            } else if available(15) {
-                Some(protocol::SkipReason::Files)
-            } else if [2, 3, 8, 14, 17, self.formats[2], self.formats[3]]
-                .into_iter()
-                .any(available)
-            {
-                Some(protocol::SkipReason::Image)
-            } else if !available(13) {
-                Some(protocol::SkipReason::Unsupported)
-            } else {
-                None
-            };
-            if let Some(reason) = skip {
-                return Ok(Snapshot {
-                    sequence,
-                    content: SnapshotContent::Skip(reason),
-                });
-            }
+            read_snapshot(
+                sequence,
+                previous,
+                || self.formats.available(),
+                || self.formats.read_policy(),
+                || Self::read_text(sequence),
+            )
+        }
+
+        fn read_text(sequence: u32) -> Result<String, protocol::CaptureFailure> {
             let memory = HGLOBAL(
                 unsafe { GetClipboardData(13) }
                     .map_err(|_| protocol::CaptureFailure::Backend)?
@@ -925,10 +918,7 @@ mod native {
             if unsafe { GetClipboardSequenceNumber() } != sequence {
                 return Err(protocol::CaptureFailure::Changed);
             }
-            Ok(Snapshot {
-                sequence,
-                content: SnapshotContent::Text(text),
-            })
+            Ok(text)
         }
     }
     impl SnapshotSource for NativeSource {
@@ -1451,6 +1441,57 @@ mod tests {
         }
         result
     }
+    #[test]
+    fn history_policy_guards_the_persistent_text_read() {
+        let formats = Formats {
+            unicode: true,
+            has_history_policy: true,
+            ..Default::default()
+        };
+        for word in [Some(0), Some(2), Some(u32::MAX), None] {
+            let snapshot =
+                read_snapshot(10, 9, || formats, || word, || panic!("read denied text")).unwrap();
+            assert_eq!(snapshot.sequence, 10);
+            assert!(matches!(
+                snapshot.content,
+                SnapshotContent::Skip(protocol::SkipReason::Excluded)
+            ));
+        }
+        for has_history_policy in [false, true] {
+            let snapshot = read_snapshot(
+                10,
+                9,
+                || Formats {
+                    has_history_policy,
+                    ..formats
+                },
+                || {
+                    assert!(has_history_policy);
+                    Some(1)
+                },
+                || Ok("synthetic".to_string()),
+            )
+            .unwrap();
+            assert!(matches!(snapshot.content, SnapshotContent::Text(text) if text == "synthetic"));
+        }
+        let snapshot = read_snapshot(
+            10,
+            9,
+            || Formats {
+                transient: true,
+                excluded: true,
+                ..formats
+            },
+            || panic!("transient precedes policy"),
+            || panic!("read transient text"),
+        )
+        .unwrap();
+        assert!(matches!(
+            snapshot.content,
+            SnapshotContent::Skip(protocol::SkipReason::Transient)
+        ));
+    }
+
     #[test]
     fn helper_ready_eof_and_stop_do_not_capture_existing_clipboard() {
         for input in [vec![], commands(&[protocol::Request::Stop])] {
