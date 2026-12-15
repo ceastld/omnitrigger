@@ -37,6 +37,7 @@ mod desktop_host;
 mod desktop_key_smoke;
 #[cfg(test)]
 mod desktop_text_smoke;
+mod diagnostics_ui;
 mod eaclip;
 mod event_bridge;
 mod execution;
@@ -126,8 +127,7 @@ use gpui::{
 use message_input::MessageInput;
 use omnitrigger_core::{Activation, Button, MouseButton, TriggerSpec, WheelInputPolicy};
 use omnitrigger_windows::{
-    format_button, local_clock, Backend, BackendCommand, BackendEvent, HoldOutcome,
-    HoldStartRejection, ListenerDiagnostics,
+    local_clock, Backend, BackendCommand, BackendEvent, ListenerDiagnostics,
 };
 use plugins::{PluginActionRef, Plugins};
 use presets::{DEFAULT_DRAG_DISTANCE_PX, DEFAULT_DRAG_START_MS, PRESETS};
@@ -143,8 +143,8 @@ use std::{
     time::{Duration, Instant},
 };
 use theme::{
-    button, caps_for, caps_for_buttons, combo, dot, hsla, icon, icon_button, icon_tile, logo, pill,
-    rgb, segment, small, status_pill, Cap, CapSize, Tone,
+    button, caps_for, combo, dot, hsla, icon, icon_button, icon_tile, logo, pill, rgb, segment,
+    small, status_pill, Cap, CapSize, Tone,
 };
 use trigger_panel::{
     panel_size, PanelContext, PanelDiagnostics, PanelItem, PanelKind, PanelRequest, PanelState,
@@ -441,48 +441,6 @@ fn card() -> Div {
         .bg(rgb(theme::ROW))
         .border_1()
         .border_color(rgb(theme::BORDER))
-}
-
-fn stat(
-    label: &'static str,
-    value: impl Into<SharedString>,
-    note: Option<(String, u32)>,
-    glyph: Icon,
-    tint: u32,
-) -> Div {
-    card()
-        .flex_1()
-        .min_w_0()
-        .p(px(16.))
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(icon_tile(glyph, tint, 28.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(12.))
-                        .text_color(rgb(theme::TEXT_DIM))
-                        .child(label),
-                ),
-        )
-        .child(
-            div()
-                .text_size(px(24.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .font_family(theme::MONO_FONT)
-                .child(value.into()),
-        )
-        .when_some(note, |el, (note, color)| {
-            el.child(div().text_size(px(11.)).text_color(rgb(color)).child(note))
-        })
 }
 
 /// 列表页眉下的轻量统计。
@@ -945,6 +903,7 @@ struct Workspace {
     started: Instant,
     restarting: bool,
     diagnostics: ListenerDiagnostics,
+    diagnostic_section: Option<diagnostics_ui::Section>,
     last_diagnostics_request: Instant,
     listener_generation: u64,
     /// 已延伸到标题栏的主窗口句柄；未延伸时保留系统标题栏。
@@ -1463,7 +1422,7 @@ impl Workspace {
             external_copy_notice: None,
             saving_copy_choice: false,
             status: if mode.owns_input_engine() && !listen {
-                "测试数据，未安装输入监听；需要验证真实输入时加 --listen 启动。".into()
+                "测试配置已打开。".into()
             } else {
                 mode.initial_status().into()
             },
@@ -1496,6 +1455,7 @@ impl Workspace {
             started: Instant::now(),
             restarting: false,
             diagnostics: ListenerDiagnostics::default(),
+            diagnostic_section: None,
             last_diagnostics_request: Instant::now(),
             listener_generation: 1,
             title_bar: title_bar.ok(),
@@ -1544,6 +1504,9 @@ impl Workspace {
             self.text_history.cancel_send();
         }
         self.smooth_scroll.cancel_all();
+        if self.page != page {
+            self.diagnostic_section = None;
+        }
         self.page = page;
         if page == Page::TextHistory {
             self.text_history.activate();
@@ -5612,374 +5575,6 @@ impl Workspace {
             })
     }
 
-    fn render_diagnostics(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let d = &self.diagnostics;
-        let hold_outcome = |outcome: HoldOutcome| match outcome {
-            HoldOutcome::Matched => "已命中",
-            HoldOutcome::ShortRelease => "未满阈值松开",
-            HoldOutcome::Movement => "移动取消",
-            HoldOutcome::FocusChanged => "切窗取消",
-            HoldOutcome::OtherButton => "其他按键打断",
-            HoldOutcome::Wheel => "滚轮打断",
-            HoldOutcome::Configuration => "配置变更取消",
-            HoldOutcome::Paused => "暂停取消",
-            HoldOutcome::Recording => "录制取消",
-            HoldOutcome::Recovery => "恢复或错误取消",
-        };
-        let rejected = match d.last_hold_start_rejection {
-            Some(HoldStartRejection::Paused) => "监听暂停",
-            Some(HoldStartRejection::Recording) => "正在录制",
-            Some(HoldStartRejection::ExtraHeld) => "其他按键仍按住，组合未匹配",
-            Some(HoldStartRejection::ExistingPress) => "已有该键按压，尚未收到释放",
-            Some(HoldStartRejection::Unmatched) => "组合未匹配",
-            None => "无",
-        };
-        let age = |ms: Option<u64>| {
-            ms.map(|ms| format!("最近 {:.1} 秒前", ms as f64 / 1000.))
-                .unwrap_or_else(|| "尚无事件".into())
-        };
-        let held = caps_for_buttons(&d.held);
-        let info = |glyph: Icon, tint: u32, title: &'static str| {
-            card()
-                .flex_1()
-                .min_w_0()
-                .p(px(16.))
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(icon_tile(glyph, tint, 28.))
-                        .child(
-                            div()
-                                .text_size(px(14.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(title),
-                        ),
-                )
-        };
-        let para = |text: &'static str| {
-            div()
-                .text_size(px(12.))
-                .text_color(rgb(theme::TEXT_MUTED))
-                .child(text)
-        };
-        let latency = self.last_panel_latency.as_ref();
-        let page = div()
-            .pt(px(6.))
-            .pb(px(18.))
-            .pl(px(20.))
-            .pr(px(24.))
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(heading(
-                "输入诊断",
-                "每秒更新。用于判断监听是否还在收到键盘和鼠标事件。",
-            ))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(10.))
-                    .child(stat(
-                        "当前监听",
-                        format!("#{}", self.listener_generation),
-                        Some(("重建后加一".into(), theme::TEXT_FAINT)),
-                        Icon::Refresh,
-                        theme::ACCENT,
-                    ))
-                    .child(stat(
-                        "键盘回调",
-                        thousands(d.keyboard_events),
-                        Some((
-                            age(d.last_keyboard_ms),
-                            if d.last_keyboard_ms.is_some() {
-                                theme::ACCENT
-                            } else {
-                                theme::TEXT_FAINT
-                            },
-                        )),
-                        Icon::Keyboard,
-                        theme::ACCENT_2,
-                    ))
-                    .child(stat(
-                        "鼠标回调",
-                        thousands(d.mouse_events),
-                        Some((age(d.last_mouse_ms), theme::TEXT_FAINT)),
-                        Icon::Mouse,
-                        theme::VIOLET,
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(10.))
-                    .child(stat(
-                        "外部模拟输入",
-                        thousands(d.external_injected),
-                        Some(("不触发、不参与录制".into(), theme::TEXT_FAINT)),
-                        Icon::Terminal,
-                        theme::RECORD,
-                    ))
-                    .child(
-                        card()
-                            .flex_grow()
-                            .flex_basis(px(0.))
-                            .min_w_0()
-                            .p(px(16.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.))
-                            .flex_1()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(10.))
-                                    .child(icon_tile(Icon::Bolt, theme::PINK, 28.))
-                                    .child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .text_color(rgb(theme::TEXT_DIM))
-                                            .child("当前按住"),
-                                    ),
-                            )
-                            .child(if held.is_empty() {
-                                div()
-                                    .min_h(px(30.))
-                                    .flex()
-                                    .items_center()
-                                    .text_size(px(13.))
-                                    .text_color(rgb(theme::TEXT_SOFT))
-                                    .child("无")
-                            } else {
-                                combo(&held, CapSize::Medium).min_h(px(30.))
-                            })
-                            .child(caption(format!(
-                                "自身补发 {} · 切换窗口取消 {} · 补发失败 {}",
-                                thousands(d.self_replayed),
-                                thousands(d.foreground_cancellations),
-                                thousands(d.replay_failures),
-                            ))),
-                    ),
-            )
-            .child(section_title("长按与面板耗时"))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(10.))
-                    .child(stat(
-                        "最近长按判定",
-                        d.last_hold_elapsed_ms
-                            .map(|ms| format!("{ms} ms"))
-                            .unwrap_or_else(|| "—".into()),
-                        Some((
-                            match (d.last_hold_threshold_ms, d.last_hold_lateness_ms) {
-                                (Some(threshold), Some(late)) => format!(
-                                    "阈值 {threshold}ms · 超出 {late}ms · 最多超出 {}ms",
-                                    self.max_hold_lateness_ms
-                                ),
-                                (Some(threshold), None) => {
-                                    format!("阈值 {threshold}ms · 提前松开或取消")
-                                }
-                                _ => "尚无长按记录".into(),
-                            },
-                            theme::TEXT_DIM,
-                        )),
-                        Icon::Clock,
-                        theme::VIOLET,
-                    ))
-                    .child(stat(
-                        "上次长按至面板提交",
-                        latency
-                            .map(|latency| format!("{} ms", latency.total_ms))
-                            .unwrap_or_else(|| "—".into()),
-                        Some((
-                            latency
-                                .map(|latency| {
-                                    format!(
-                                        "判定 {}ms · 阈值 {}ms · 最长 {}ms",
-                                        latency.held_ms,
-                                        latency.threshold_ms,
-                                        self.max_panel_total_ms
-                                    )
-                                })
-                                .unwrap_or_else(|| "尚无长按打开面板".into()),
-                            theme::TEXT_DIM,
-                        )),
-                        Icon::Panel,
-                        theme::ACCENT,
-                    ))
-                    .child(stat(
-                        "判定后的界面耗时",
-                        latency
-                            .map(|latency| {
-                                format!("{} ms", latency.queue_ms.saturating_add(latency.display_ms))
-                            })
-                            .unwrap_or_else(|| "—".into()),
-                        Some((
-                            latency
-                                .map(|latency| {
-                                    format!(
-                                        "通知 {}ms · 显示 {}ms",
-                                        latency.queue_ms, latency.display_ms
-                                    )
-                                })
-                                .unwrap_or_else(|| "不含显示器扫描输出".into()),
-                            theme::TEXT_DIM,
-                        )),
-                        Icon::Pulse,
-                        theme::ACCENT_2,
-                    )),
-            )
-            .child(caption(format!(
-                "计时方式：{}。长按命中 {} · 移动取消 {} · 切窗取消 {} · 短按 / 其他取消 {}；仅记录耗时与次数，不保存原始输入。",
-                if d.hold_timer_backend.is_empty() {
-                    "等待监听就绪"
-                } else {
-                    d.hold_timer_backend
-                },
-                d.hold_triggered,
-                d.hold_cancelled_movement,
-                d.hold_cancelled_focus,
-                d.hold_cancelled_other
-            )))
-            .child(caption(format!(
-                "Hook 墙钟耗时最大值：本体 {:.2}ms（慢 {} 次）· 下游链 {:.2}ms（慢 {} 次）· 后台补发 {:.2}ms（慢 {} 次）；慢指超过 50ms，补发独立执行。",
-                d.max_hook_work_us as f64 / 1000.,
-                d.slow_hook_work_count,
-                d.max_hook_chain_us as f64 / 1000.,
-                d.slow_hook_chain_count,
-                d.max_replay_us as f64 / 1000.,
-                d.slow_replay_count
-            )))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(10.))
-                    .child(
-                        info(Icon::Clock, theme::VIOLET, "最近 8 次长按结果")
-                            .child(caption(format!(
-                                "按下 {} · 释放 {} · 开始计时 {} · 未开始 {} · 重复鼠标按下 {}",
-                                d.hold_terminal_downs,
-                                d.hold_terminal_ups,
-                                d.hold_started,
-                                d.hold_not_started,
-                                d.hold_terminal_duplicate_downs
-                            )))
-                            .child(caption(format!("最近未开始原因：{rejected}")))
-                            .when(d.recent_hold_attempts.is_empty(), |el| {
-                                el.child(caption("尚无长按结果"))
-                            })
-                            .children(d.recent_hold_attempts.iter().rev().map(|attempt| {
-                                let matched = attempt.outcome == HoldOutcome::Matched;
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(px(8.))
-                                    .px(px(10.))
-                                    .py(px(5.))
-                                    .rounded(px(8.))
-                                    .bg(rgb(theme::BACKGROUND))
-                                    .text_size(px(12.))
-                                    .text_color(rgb(if matched {
-                                        theme::ACCENT
-                                    } else {
-                                        theme::TEXT_MUTED
-                                    }))
-                                    .child(hold_outcome(attempt.outcome))
-                                    .child(
-                                        div()
-                                            .font_family(theme::MONO_FONT)
-                                            .text_size(px(11.5))
-                                            .child(format!(
-                                                "{} / {} ms",
-                                                attempt.elapsed_ms, attempt.threshold_ms
-                                            )),
-                                    )
-                            })),
-                    )
-                    .child(
-                        info(Icon::Panel, theme::ACCENT, "面板显示与收起")
-                            .child(caption(format!(
-                                "呼出请求 {} · 原生提交 {} · 跳过 {} · 失败 {}",
-                                self.panel_show_stats.requested,
-                                self.panel_show_stats.submitted,
-                                self.panel_show_stats.skipped,
-                                self.panel_show_stats.failed
-                            )))
-                            .child(caption(format!(
-                                "呈现请求 {} · 收起 {} · 其中失焦收起 {}",
-                                self.panel_diagnostics.present_count,
-                                self.panel_diagnostics.hide_count,
-                                self.panel_diagnostics.focus_dismiss_count
-                            )))
-                            .child(caption(format!(
-                                "最近显示：{}",
-                                if self.panel_show_stats.last.is_empty() {
-                                    "尚未呼出"
-                                } else {
-                                    self.panel_show_stats.last
-                                }
-                            )))
-                            .child(caption(format!(
-                                "最近面板事件：{}",
-                                self.panel_diagnostics.last_event
-                            )))
-                            .child(caption("原生提交表示显示调用成功返回，不代表屏幕像素已亮起。")),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(10.))
-                    .child(
-                        info(Icon::Refresh, theme::ACCENT_2, "偶发失效时")
-                            .child(para("1. 松开所有按键和鼠标按钮。"))
-                            .child(para(
-                                "2. 点击“重建监听”，旧监听会先收尾已消费的按压。",
-                            ))
-                            .child(para("3. 触发器、暂停状态和未保存的录制结果都会保留。"))
-                            .child(
-                                div().flex().child(
-                                    small(icon_button(
-                                        "diag-rebuild",
-                                        Icon::Refresh,
-                                        "重建监听",
-                                        Tone::Secondary,
-                                        true,
-                                    ))
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.rebuild_backend(cx)),
-                                    ),
-                                ),
-                            ),
-                    )
-                    .child(
-                        info(Icon::Layers, theme::RECORD, "与其他输入工具并用")
-                            .child(para(
-                                "Windows 按“后安装先处理”的顺序调用低级 Hook。其他软件若在上游拦截 CapsLock、侧键或滚轮，这里可能收不到原输入。",
-                            ))
-                            .child(para(
-                                "程序不会定时重装 Hook 抢占链首；仅凭漏触发无法判断具体来源。",
-                            )),
-                    ),
-            );
-        div()
-            .id("diagnostics")
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_y_scroll()
-            .child(page)
-            .map(|el| self.smooth_scroll.wrap("diagnostics", el))
-    }
-
     /// 标题栏高度与系统按钮宽度（逻辑像素），并同步按钮下方的底色。
     fn caption_area(&mut self, window: &Window) -> (f32, f32) {
         let Some(hwnd) = self.title_bar else {
@@ -6030,30 +5625,6 @@ impl Workspace {
             Listener::Offline => theme::DANGER,
             _ => theme::TEXT_FAINT,
         };
-        let held = if self.diagnostics.held.is_empty() {
-            "无".to_string()
-        } else {
-            self.diagnostics
-                .held
-                .iter()
-                .take(4)
-                .map(format_button)
-                .collect::<Vec<_>>()
-                .join(" + ")
-        };
-        let metric = |glyph: Icon, value: String| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .child(icon(glyph, 12., theme::TEXT_FAINT))
-                .child(
-                    div()
-                        .font_family(theme::MONO_FONT)
-                        .text_color(rgb(theme::TEXT_MUTED))
-                        .child(value),
-                )
-        };
         div()
             .h(px(26.))
             .flex_none()
@@ -6076,36 +5647,6 @@ impl Workspace {
                     .child(dot(color, 6.))
                     .child(div().truncate().child(self.status.clone())),
             )
-            .when(self.page == Page::Diagnostics, |el| {
-                el.child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(14.))
-                        .child(metric(
-                            Icon::Keyboard,
-                            thousands(self.diagnostics.keyboard_events),
-                        ))
-                        .child(metric(
-                            Icon::Mouse,
-                            thousands(self.diagnostics.mouse_events),
-                        ))
-                        .child(metric(
-                            Icon::Terminal,
-                            thousands(self.diagnostics.external_injected),
-                        ))
-                        .child(div().w(px(1.)).h(px(12.)).bg(rgb(theme::BORDER_MID)))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(5.))
-                                .child("按住")
-                                .child(div().text_color(rgb(theme::TEXT_SOFT)).child(held)),
-                        ),
-                )
-            })
     }
 }
 
