@@ -29,6 +29,7 @@
 | omnitrigger-browser | 固定 Git 修订的浏览器 RPC 客户端 | MIT |
 | tokio | 浏览器连接的后台异步运行时 | MIT |
 | ureq / ureq-proto | 桌面同步客户端和服务端 Alinko 登录的 HTTPS 请求与 HTTP 解析 | MIT OR Apache-2.0 |
+| httparse | 本机浏览器登录回调的 HTTP 请求解析，复用锁定的 1.10.1 | MIT OR Apache-2.0 |
 | ring | 同步服务校验 Alinko 身份令牌的 RSA 签名，复用锁定的 0.17.14 | Apache-2.0 AND ISC |
 | webpki-roots | 同步客户端使用的公开根证书集合 | CDLA-Permissive-2.0 |
 | axum | 独立同步服务的 HTTP 路由与登录表单 | MIT |

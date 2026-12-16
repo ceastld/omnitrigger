@@ -14,7 +14,17 @@ use std::{
 };
 
 const PAIR_FREQUENCY: Duration = Duration::from_secs(2);
+const CALLBACK_FREQUENCY: Duration = Duration::from_millis(450);
 const SYNC_FREQUENCY: Duration = Duration::from_secs(30);
+
+fn next_login_check(desktop: bool) -> Instant {
+    Instant::now()
+        + if desktop {
+            CALLBACK_FREQUENCY
+        } else {
+            PAIR_FREQUENCY
+        }
+}
 
 pub(super) struct AccountSyncUi {
     endpoint: Entity<MessageInput>,
@@ -119,8 +129,8 @@ impl Workspace {
                 let state = this.account_sync.as_mut().expect("account UI");
                 match result {
                     Ok((pairing, opened)) => {
+                        state.next = next_login_check(pairing.is_desktop());
                         state.pairing = Some(Arc::new(pairing));
-                        state.next = Instant::now() + PAIR_FREQUENCY;
                         state.status = (!opened).then(|| ("无法打开默认浏览器。".into(), true));
                     }
                     Err(error) => state.fail(error),
@@ -227,12 +237,13 @@ impl Workspace {
             return;
         }
         if let Some(pairing) = state.pairing.clone() {
+            let desktop = pairing.is_desktop();
             self.account_task(
                 cx,
                 move || sync_client::finish(&settings::path(), &pairing),
-                |this, result, _| {
+                move |this, result, cx| {
                     let state = this.account_sync.as_mut().expect("account UI");
-                    state.next = Instant::now() + PAIR_FREQUENCY;
+                    state.next = next_login_check(desktop);
                     match result {
                         Ok(Some(link)) => {
                             state.pairing = None;
@@ -242,7 +253,16 @@ impl Workspace {
                             state.next = Instant::now();
                         }
                         Ok(None) => {}
-                        Err(error) => state.fail(error),
+                        Err(error) => {
+                            if desktop {
+                                if let Some(pairing) = state.pairing.take() {
+                                    cx.background_executor()
+                                        .spawn(async move { pairing.cancel() })
+                                        .detach();
+                                }
+                            }
+                            state.fail(error);
+                        }
                     }
                 },
             );
@@ -417,16 +437,8 @@ impl Workspace {
                 el.child(caption("完成当前录制或保存编辑后即可同步。"))
             })
         } else if let Some(pairing) = &state.pairing {
-            let body = if let Some(pin) = &pairing.pin {
-                body.child(
-                    div()
-                        .text_size(px(18.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("配对码  {pin}")),
-                )
-                .child(caption(
-                    "在浏览器中登录 Alinko，输入上方 6 位配对码。配对码 10 分钟内有效。",
-                ))
+            let body = if pairing.is_desktop() {
+                body.child(caption("请在本机浏览器中登录 Alinko，完成后将自动连接。"))
             } else {
                 body.child(caption("请在浏览器中登录或注册，然后返回这里。"))
             };
@@ -438,8 +450,8 @@ impl Workspace {
                     .child(
                         theme::button(
                             "account-login-browser",
-                            "在浏览器打开",
-                            Tone::Primary,
+                            "重新打开浏览器",
+                            Tone::Secondary,
                             available,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.open_account_login(cx))),

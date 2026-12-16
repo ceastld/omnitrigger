@@ -44,6 +44,9 @@ fn router(service: Service) -> Router {
             .route("/pair/{code}", get(alinko::start))
             .route("/callback", get(alinko::callback))
             .route("/approve", post(alinko::approve))
+            .route("/v1/desktop", post(alinko::create_desktop))
+            .route("/desktop/{launch}", get(alinko::start_desktop))
+            .route("/v1/desktop/complete", post(alinko::complete_desktop))
     } else {
         Router::new().route("/pair/{code}", get(pair_page).post(approve_pair))
     };

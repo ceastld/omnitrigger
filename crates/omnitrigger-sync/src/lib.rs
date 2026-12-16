@@ -32,6 +32,39 @@ pub struct PairTicket {
     pub code: Uuid,
 }
 
+/// 同机登录只登记本机临时端口。回调主机和路径由服务端固定。
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesktopLogin {
+    pub token_hash: String,
+    pub port: u16,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesktopTicket {
+    pub pair: Uuid,
+    pub launch: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesktopGrant {
+    pub pair: Uuid,
+    pub code: String,
+}
+
+pub fn desktop_callback_path(pair: Uuid) -> String {
+    format!("/omnitrigger/login/{pair}")
+}
+
+pub fn valid_login_code(value: &str) -> bool {
+    value.len() == 43
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Account {

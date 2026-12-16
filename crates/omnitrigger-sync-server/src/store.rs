@@ -45,6 +45,11 @@ pub struct Store {
     connection: Mutex<Connection>,
 }
 
+pub enum AlinkoProof<'a> {
+    LegacyPin(&'a str),
+    DeviceHash(&'a str),
+}
+
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let connection = Connection::open(path)?;
@@ -207,22 +212,31 @@ impl Store {
         code: Uuid,
         subject: &str,
         display_name: &str,
-        pin: &str,
+        proof: AlinkoProof<'_>,
     ) -> Result<(), Error> {
         let now = now()?;
         let mut connection = self.connection()?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let hash = pair_hash(&tx, code, now)?;
-        if tx.execute(
-            "UPDATE pairs SET attempts = attempts + 1 WHERE code = ?1 AND attempts < ?2",
-            params![code.to_string(), MAX_ATTEMPTS],
-        )? == 0
-        {
-            return Err(Error::Busy);
-        }
-        if pin != omnitrigger_sync::pairing_pin(&hash) {
-            tx.commit()?;
-            return Err(Error::WrongPin);
+        match proof {
+            AlinkoProof::DeviceHash(device) => {
+                if device != hash {
+                    return Err(Error::Unauthorized);
+                }
+            }
+            AlinkoProof::LegacyPin(pin) => {
+                if tx.execute(
+                    "UPDATE pairs SET attempts = attempts + 1 WHERE code = ?1 AND attempts < ?2",
+                    params![code.to_string(), MAX_ATTEMPTS],
+                )? == 0
+                {
+                    return Err(Error::Busy);
+                }
+                if pin != omnitrigger_sync::pairing_pin(&hash) {
+                    tx.commit()?;
+                    return Err(Error::WrongPin);
+                }
+            }
         }
         // 只按固定发行方的 sub 查找。账号显示名可变，也可能与本地密码账号重名。
         let existing: Option<String> = tx
@@ -456,13 +470,15 @@ mod tests {
             let code = store.create_pair(&hash).unwrap().code;
             let pin = omnitrigger_sync::pairing_pin(&hash);
             assert_eq!(
-                store.approve_alinko(code, sub, name, "wrong"),
+                store.approve_alinko(code, sub, name, AlinkoProof::LegacyPin("wrong")),
                 Err(Error::WrongPin)
             );
             assert_eq!(store.workspace(&hash), Err(Error::Unauthorized));
-            store.approve_alinko(code, sub, name, &pin).unwrap();
+            store
+                .approve_alinko(code, sub, name, AlinkoProof::LegacyPin(&pin))
+                .unwrap();
             assert_eq!(
-                store.approve_alinko(code, sub, name, &pin),
+                store.approve_alinko(code, sub, name, AlinkoProof::LegacyPin(&pin)),
                 Err(Error::Expired)
             );
             hash
@@ -499,15 +515,18 @@ mod tests {
         let code = store.create_pair(&hash).unwrap().code;
         for _ in 0..MAX_ATTEMPTS {
             assert_eq!(
-                store.approve_alinko(code, "s", "n", "wrong"),
+                store.approve_alinko(code, "s", "n", AlinkoProof::LegacyPin("wrong")),
                 Err(Error::WrongPin)
             );
         }
         let pin = omnitrigger_sync::pairing_pin(&hash);
-        assert_eq!(store.approve_alinko(code, "s", "n", &pin), Err(Error::Busy));
+        assert_eq!(
+            store.approve_alinko(code, "s", "n", AlinkoProof::LegacyPin(&pin)),
+            Err(Error::Busy)
+        );
         store.revoke(&hash).unwrap();
         assert_eq!(
-            store.approve_alinko(code, "s", "n", &pin),
+            store.approve_alinko(code, "s", "n", AlinkoProof::LegacyPin(&pin)),
             Err(Error::Expired)
         );
     }

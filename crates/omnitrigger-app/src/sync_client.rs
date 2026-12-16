@@ -1,6 +1,7 @@
 //! 账号状态与三方对账。工作线程只读写当前配置档的受支持字段。
 mod api;
 mod credentials;
+mod loopback;
 mod projection;
 #[cfg(all(test, windows))]
 mod tests;
@@ -8,14 +9,14 @@ mod tests;
 use self::api::{Api, Error as ApiError, Save};
 use crate::{appearance, settings};
 use omnitrigger_sync::{
-    reconcile, Account, Commit, Conflict, ConflictChoice, Snapshot, WorkspaceData, PAIR_SECONDS,
+    reconcile, Account, Commit, Conflict, ConflictChoice, Snapshot, WorkspaceData,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Instant,
 };
 use uuid::Uuid;
 
@@ -30,13 +31,21 @@ pub(super) struct Pairing {
     api: Api,
     token: String,
     pub url: url::Url,
-    pub pin: Option<String>,
+    callback: Option<loopback::Loopback>,
     expires: Instant,
 }
 
 impl Pairing {
-    pub fn cancel(&self) {
-        let _ = self.api.revoke(&self.token);
+    pub fn is_desktop(&self) -> bool {
+        self.callback.is_some()
+    }
+
+    pub fn cancel(self: std::sync::Arc<Self>) {
+        // 先释放回调端口，再等待服务器撤销。
+        let api = self.api.clone();
+        let token = self.token.clone();
+        drop(self);
+        let _ = api.revoke(&token);
     }
 }
 
@@ -210,27 +219,36 @@ pub(super) fn current(config: &Path) -> Result<Option<Link>, String> {
 }
 
 pub(super) fn begin(endpoint: &str) -> Result<Pairing, Error> {
-    let api = Api::new(endpoint)?;
-    let (token, url, pin) = api.pair()?;
-    Ok(Pairing {
-        api,
-        url,
-        token,
-        pin,
-        expires: Instant::now() + Duration::from_secs(PAIR_SECONDS),
-    })
+    Ok(Api::new(endpoint)?.pair()?)
 }
 
 pub(super) fn finish(config: &Path, pairing: &Pairing) -> Result<Option<Link>, Error> {
     if Instant::now() >= pairing.expires {
         return Err(Error::PairExpired);
     }
-    let account = match pairing.api.account(&pairing.token) {
-        Ok(account) if !account.id.is_nil() && !account.name.is_empty() => account,
-        Ok(_) => return Err(ApiError::InvalidResponse.into()),
-        Err(ApiError::Unauthorized) => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
+    if let Some(callback) = &pairing.callback {
+        let Some((stream, grant)) = callback.receive()? else {
+            return Ok(None);
+        };
+        let result = pairing
+            .api
+            .complete_desktop(&pairing.token, grant)
+            .map_err(Error::from)
+            .and_then(|account| save_session(config, pairing, account));
+        loopback::respond(stream, result.is_ok());
+        return result.map(Some);
+    }
+    match pairing.api.account(&pairing.token) {
+        Ok(account) => save_session(config, pairing, account).map(Some),
+        Err(ApiError::Unauthorized) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn save_session(config: &Path, pairing: &Pairing, account: Account) -> Result<Link, Error> {
+    if account.id.is_nil() || account.name.is_empty() {
+        return Err(ApiError::InvalidResponse.into());
+    }
     let path = journal_path(config);
     let _lock = settings::lock_config(&path, "账号同步")?;
     let mut journal = Journal::read(&path)?;
@@ -255,7 +273,7 @@ pub(super) fn finish(config: &Path, pairing: &Pairing) -> Result<Option<Link>, E
         }
         return Err(error.into());
     }
-    Ok(Some(link))
+    Ok(link)
 }
 
 pub(super) fn disconnect(config: &Path, link: &Link) -> Result<bool, Error> {

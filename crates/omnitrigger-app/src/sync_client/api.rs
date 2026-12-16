@@ -1,10 +1,15 @@
+use super::{loopback::Loopback, Pairing};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use omnitrigger_sync::{
-    Account, Commit, PairRequest, PairTicket, Snapshot, ALINKO_ENDPOINT, MAX_BODY_BYTES,
+    Account, Commit, DesktopGrant, DesktopLogin, DesktopTicket, PairRequest, PairTicket, Snapshot,
+    ALINKO_ENDPOINT, MAX_BODY_BYTES, PAIR_SECONDS,
 };
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
-use std::time::Duration;
+use std::{
+    net::TcpListener,
+    time::{Duration, Instant},
+};
 use ureq::{http::Response, Body};
 use url::{Host, Url};
 
@@ -27,6 +32,8 @@ pub(super) enum Error {
     Unavailable,
     Busy,
     TooLarge,
+    LocalCallback,
+    LoginExpired,
 }
 
 impl Error {
@@ -38,6 +45,8 @@ impl Error {
             Self::Unavailable => "暂时无法连接同步服务，将保留本机修改。",
             Self::Busy => "同步服务暂时繁忙，请稍后重试。",
             Self::TooLarge => "同步内容超出服务端大小限制，请减少触发器数量或备注长度。",
+            Self::LocalCallback => "无法在本机接收浏览器登录结果，请重试。",
+            Self::LoginExpired => "登录请求已失效，请重新登录。",
         }
         .into()
     }
@@ -81,25 +90,67 @@ impl Api {
         self.origin.join(segment).expect("relative API endpoint")
     }
 
-    pub(super) fn pair(&self) -> Result<(String, Url, Option<String>), Error> {
+    pub(super) fn pair(self) -> Result<Pairing, Error> {
         let mut token = [0_u8; 32];
         getrandom::fill(&mut token).map_err(|_| Error::Unavailable)?;
-        let hash = format!("{:x}", Sha256::digest(token));
-        let pin = (self.origin() == ALINKO_ENDPOINT).then(|| omnitrigger_sync::pairing_pin(&hash));
+        let token_hash = format!("{:x}", Sha256::digest(token));
+        let expires = Instant::now() + Duration::from_secs(PAIR_SECONDS);
+        let (url, callback) = if self.origin() == ALINKO_ENDPOINT {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|_| Error::LocalCallback)?;
+            listener
+                .set_nonblocking(true)
+                .map_err(|_| Error::LocalCallback)?;
+            let port = listener
+                .local_addr()
+                .map_err(|_| Error::LocalCallback)?
+                .port();
+            let response = self
+                .client
+                .post(self.endpoint("v1/desktop").as_str())
+                .send_json(DesktopLogin { token_hash, port })
+                .map_err(|_| Error::Unavailable)?;
+            let ticket: DesktopTicket = read(response)?;
+            if ticket.pair.is_nil() || !omnitrigger_sync::valid_login_code(&ticket.launch) {
+                return Err(Error::InvalidResponse);
+            }
+            let url = self.endpoint(&format!("desktop/{}", ticket.launch));
+            (url, Some(Loopback::new(listener, ticket.pair, port)))
+        } else {
+            let response = self
+                .client
+                .post(self.endpoint("v1/pair").as_str())
+                .send_json(PairRequest { token_hash })
+                .map_err(|_| Error::Unavailable)?;
+            let ticket: PairTicket = read(response)?;
+            if ticket.code.is_nil() {
+                return Err(Error::InvalidResponse);
+            }
+            (self.endpoint(&format!("pair/{}", ticket.code)), None)
+        };
+        Ok(Pairing {
+            api: self,
+            url,
+            token: URL_SAFE_NO_PAD.encode(token),
+            callback,
+            expires,
+        })
+    }
+
+    pub(super) fn complete_desktop(
+        &self,
+        token: &str,
+        grant: DesktopGrant,
+    ) -> Result<Account, Error> {
         let response = self
             .client
-            .post(self.endpoint("v1/pair").as_str())
-            .send_json(PairRequest { token_hash: hash })
+            .post(self.endpoint("v1/desktop/complete").as_str())
+            .header("Authorization", format!("Bearer {token}"))
+            .send_json(grant)
             .map_err(|_| Error::Unavailable)?;
-        let ticket: PairTicket = read(response)?;
-        if ticket.code.is_nil() {
-            return Err(Error::InvalidResponse);
+        match response.status().as_u16() {
+            401 | 410 => Err(Error::LoginExpired),
+            _ => read(response),
         }
-        Ok((
-            URL_SAFE_NO_PAD.encode(token),
-            self.endpoint(&format!("pair/{}", ticket.code)),
-            pin,
-        ))
     }
 
     pub(super) fn account(&self, token: &str) -> Result<Account, Error> {
@@ -193,7 +244,15 @@ mod tests {
     #[test]
     fn alinko_keeps_its_prefix_and_custom_origins_stay_restricted() {
         let api = Api::new(ALINKO_ENDPOINT).unwrap();
-        for path in ["v1/pair", "pair/123", "v1/session", "v1/workspace"] {
+        for path in [
+            "v1/pair",
+            "pair/123",
+            "v1/desktop",
+            "desktop/123",
+            "v1/desktop/complete",
+            "v1/session",
+            "v1/workspace",
+        ] {
             assert_eq!(
                 api.endpoint(path).as_str(),
                 format!("{ALINKO_ENDPOINT}{path}")

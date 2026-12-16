@@ -71,6 +71,77 @@ fn updated(device: &DeviceRoot, link: &Link) {
 }
 
 #[test]
+#[ignore = "在隔离目录中验证 Windows 凭据写入和本机浏览器回调"]
+fn desktop_callback_saves_the_session_before_showing_success() {
+    use std::{
+        io::{Read, Write},
+        net::{TcpListener, TcpStream},
+        time::Duration,
+    };
+    let device = DeviceRoot::new();
+    let config = device.config();
+    let service = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let api = Api::new(&format!("http://{}", service.local_addr().unwrap())).unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let pair = Uuid::new_v4();
+    let token = "a".repeat(43);
+    let code = "b".repeat(43);
+    let pairing = Pairing {
+        url: url::Url::parse(api.origin()).unwrap(),
+        api,
+        token: token.clone(),
+        callback: Some(loopback::Loopback::new(listener, pair, addr.port())),
+        expires: Instant::now() + Duration::from_secs(30),
+    };
+    assert!(finish(&config, &pairing).unwrap().is_none());
+    assert!(current(&config).unwrap().is_none());
+    let mut browser = TcpStream::connect(addr).unwrap();
+    write!(
+        browser,
+        "GET /omnitrigger/login/{pair}?code={code} HTTP/1.1\r\nHost: {addr}\r\n\r\n"
+    )
+    .unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = service.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut request = Vec::new();
+        let mut bytes = [0; 1024];
+        while !request.contains(&b'}') {
+            let n = stream.read(&mut bytes).unwrap();
+            assert!(n > 0 && request.len() < 8192);
+            request.extend_from_slice(&bytes[..n]);
+        }
+        let text = std::str::from_utf8(&request).unwrap();
+        assert!(text.starts_with("POST /v1/desktop/complete "));
+        assert!(text.contains(&format!("Bearer {token}")));
+        assert!(text.contains(&code) && text.contains(&pair.to_string()));
+        let body = serde_json::to_string(&Account {
+            id: Uuid::new_v4(),
+            name: "测试账号".into(),
+        })
+        .unwrap();
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    });
+    let link = finish(&config, &pairing).unwrap().unwrap();
+    server.join().unwrap();
+    assert_eq!(link.account.name, "测试账号");
+    assert!(!link.enabled);
+    assert_eq!(current(&config).unwrap(), Some(link.clone()));
+    let mut page = String::new();
+    browser.read_to_string(&mut page).unwrap();
+    assert!(page.contains("登录成功") && !page.contains("<form"));
+    assert!(!page.contains(&pairing.token));
+    drop(pairing);
+    assert!(TcpStream::connect(addr).is_err());
+    disconnect(&config, &link).unwrap();
+    assert!(current(&config).unwrap().is_none());
+}
+
+#[test]
 #[ignore = "需启动注册模式的本机同步服务和可用的 Windows 凭据管理器"]
 fn two_local_profiles_sync_changes_conflicts_and_deletions() {
     let endpoint = std::env::var("OMNITRIGGER_SYNC_TEST_ENDPOINT").unwrap();

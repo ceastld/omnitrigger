@@ -26,6 +26,7 @@ uuid = { version = "=1.28.0", features = ["v4", "v5", "serde"] }
 regex = "=1.13.1"
 base64 = "=0.22.1"
 getrandom = "=0.3.4"
+httparse = "=1.10.1"
 ureq = { version = "=3.1.4", default-features = false, features = ["json", "rustls"] }
 num-bigint = "=0.4.8"
 num-rational = "=0.4.2"
