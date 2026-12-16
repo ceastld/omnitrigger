@@ -60,6 +60,61 @@ fn scroll(delta: i32) -> InputEvent {
 }
 
 #[test]
+fn release_check_removes_only_a_complete_passed_set_and_restores_exact_matches() {
+    let escape = Button::Key(0x1b);
+    let mut engine = Engine::new(vec![press(1, &[CAPS], W), hold(2, &[], RIGHT, 300)]).unwrap();
+    assert!(!engine.process(event(InputKind::Down(escape))).consume);
+    assert!(!engine.process(event(InputKind::Down(CAPS))).consume);
+    assert!(
+        engine
+            .process(event(InputKind::Down(W)))
+            .triggered
+            .is_empty()
+    );
+    assert!(!engine.recover_released_buttons(&[escape].into()));
+    assert!(!engine.recover_released_buttons(&[SHIFT, CAPS, W].into()));
+    assert!(!engine.process(event(InputKind::Up(W))).consume);
+    assert!(!engine.process(event(InputKind::Up(CAPS))).consume);
+    engine.process(InputEvent {
+        kind: InputKind::Up(escape),
+        injected: true,
+    });
+    assert!(!engine.process(event(InputKind::Down(RIGHT))).consume);
+    assert!(!engine.process(event(InputKind::Up(RIGHT))).consume);
+    assert!(engine.recover_released_buttons(&[escape].into()));
+    assert!(!engine.recover_released_buttons(&[escape].into()));
+    assert!(engine.process(event(InputKind::Down(CAPS))).consume);
+    assert_eq!(engine.process(event(InputKind::Down(W))).triggered, [1]);
+    assert!(engine.process(event(InputKind::Up(W))).consume);
+    assert!(engine.process(event(InputKind::Up(CAPS))).consume);
+    assert!(
+        engine
+            .process_at(event(InputKind::Down(RIGHT)), 1000)
+            .consume
+    );
+    assert_eq!(engine.advance_time(1300).triggered, [2]);
+    assert!(engine.process(event(InputKind::Up(RIGHT))).consume);
+}
+
+#[test]
+fn release_check_preserves_pending_replay_consumed_and_draining_presses() {
+    let mut engine = Engine::new(vec![press(1, &[CAPS], W)]).unwrap();
+    assert!(engine.process(event(InputKind::Down(CAPS))).consume);
+    assert!(!engine.recover_released_buttons(&[CAPS].into()));
+    assert_eq!(
+        engine.process(event(InputKind::Up(CAPS))).replay,
+        [InputKind::Down(CAPS), InputKind::Up(CAPS)]
+    );
+    engine.process(event(InputKind::Down(CAPS)));
+    assert_eq!(engine.process(event(InputKind::Down(W))).triggered, [1]);
+    assert!(!engine.recover_released_buttons(&[CAPS, W].into()));
+    engine.cancel();
+    assert!(!engine.recover_released_buttons(&[CAPS, W].into()));
+    assert!(engine.process(event(InputKind::Up(CAPS))).consume);
+    assert!(engine.process(event(InputKind::Up(W))).consume);
+}
+
+#[test]
 fn caps_chord_consumes_every_press_edge_and_ignores_repeat() {
     let mut engine = Engine::new(vec![press(1, &[CAPS], W)]).unwrap();
     assert!(engine.process(event(InputKind::Down(CAPS))).consume);

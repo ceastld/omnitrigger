@@ -290,6 +290,8 @@ pub struct ListenerDiagnostics {
     pub self_shortcuts: u64,
     pub probe_events: u64,
     pub foreground_cancellations: u64,
+    /// 空闲复核后清理的已放行按压次数，不保存历史键值。
+    pub recovered_buttons: u64,
     pub replay_failures: u64,
     /// code>=0 回调至消费返回或调用下一 Hook 前的最大墙钟耗时，包含补发。
     pub max_hook_work_us: u64,

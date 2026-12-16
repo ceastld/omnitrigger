@@ -63,6 +63,51 @@ fn start(state: &mut ThreadState, now: u64) -> u64 {
 }
 
 #[test]
+fn missed_escape_release_blocks_drag_until_idle_recovery() {
+    let (mut state, events) = setup(true);
+    let escape = Button::Key(0x1b);
+    let press = InputKind::Down(escape);
+    let outcome = state.input_at(Some(press), None, None, 0);
+    assert!(!state.queue_outcome(outcome, Some(press)));
+    // Esc 的 Up 丢失，切窗也不能假定它已松开。
+    state.update_foreground(state.foreground.wrapping_add(1));
+    assert!(
+        !state
+            .input_at(Some(InputKind::Down(RIGHT)), None, Some((100, 100)), 10)
+            .consume
+    );
+    assert_eq!(
+        state.diagnostics().last_hold_start_rejection,
+        Some(HoldStartRejection::ExtraHeld)
+    );
+    state.input_at(None, None, Some((130, 100)), 40);
+    assert!(state.engine.active_drag().is_none());
+    state.input_at(Some(InputKind::Up(RIGHT)), None, Some((130, 100)), 60);
+    assert_eq!(state.diagnostics().held, [escape]);
+
+    assert!(!state.sample_release_for_test(60, true));
+    assert!(state.sample_release_for_test(310, true));
+    assert_eq!(state.diagnostics().held, [escape]);
+    assert!(state.sample_release_for_test(560, true));
+    assert!(state.diagnostics().held.is_empty());
+    assert_eq!(state.diagnostics().recovered_buttons, 1);
+    down(&mut state, 1000);
+    start(&mut state, 1050);
+    assert!(
+        state
+            .input_at(Some(InputKind::Up(RIGHT)), None, Some((120, 100)), 1100)
+            .consume
+    );
+    assert_eq!(
+        events
+            .try_iter()
+            .filter(|e| matches!(e, BackendEvent::Triggered { id: 2, .. }))
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn pointer_snapshot_keeps_signed_pairs_and_ignores_keyboard_events() {
     let (mut state, _) = setup(false);
     assert_eq!(state.pointer.load(), None);

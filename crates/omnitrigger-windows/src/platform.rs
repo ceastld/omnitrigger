@@ -76,6 +76,9 @@ mod screen_context;
 #[path = "foreground_context.rs"]
 mod foreground_context;
 
+#[path = "release_check.rs"]
+mod release_check;
+
 #[path = "listener_owner.rs"]
 mod listener_owner;
 
@@ -400,6 +403,7 @@ fn run_input_thread(
                 }
             } else {
                 advance_pending_hold();
+                release_check::poll();
             }
             // 配置更新、暂停或录制会直接取消核心会话，不经过 finish_decision。
             STATE.with(|slot| {
@@ -411,7 +415,7 @@ fn run_input_thread(
             if more_commands || message_count == MESSAGE_BATCH {
                 continue;
             }
-            let (timer_handle, hold_active, shell_poll) = STATE.with(|slot| {
+            let (timer_handle, hold_active, shell_poll, release_wait) = STATE.with(|slot| {
                 let slot = slot.borrow();
                 let state = slot.as_ref().expect("输入状态存在");
                 (
@@ -426,10 +430,11 @@ fn run_input_thread(
                         || !state.pending_drag_cancels.is_empty()
                         || (foreground_events.is_none() && state.engine.needs_process_context()),
                     state.needs_shell_poll() || state.engine.needs_pointer_context(),
+                    state.release_wait_ms(),
                 )
             });
             let handles = timer_handle.map(|handle| [handle]);
-            let timeout = input_wait_timeout_ms(hold_active, shutdown_deadline);
+            let timeout = input_wait_timeout_ms(hold_active, shutdown_deadline).min(release_wait);
             let timeout = if shell_poll {
                 timeout.min(125)
             } else {
@@ -750,6 +755,7 @@ struct ThreadState {
     failure_draining: BTreeSet<Button>,
     owned_press: BTreeSet<Button>,
     physical_held: BTreeSet<Button>,
+    release_check: Option<release_check::ReleaseCheck>,
     key_metadata: BTreeMap<Button, KeyMetadata>,
     foreground: usize,
     foreground_pid: u32,
@@ -855,6 +861,7 @@ impl ThreadState {
             failure_draining: BTreeSet::new(),
             owned_press: BTreeSet::new(),
             physical_held: BTreeSet::new(),
+            release_check: None,
             key_metadata: BTreeMap::new(),
             foreground: foreground.hwnd,
             foreground_pid: foreground.pid,
@@ -1154,6 +1161,7 @@ impl ThreadState {
                 excluded_applications,
             } => self.set_trigger_configuration(bindings, Some(excluded_applications)),
             BackendCommand::StartRecording => {
+                self.release_check = None;
                 if !self.recording_consumed.is_empty() {
                     self.notify(BackendEvent::Error("请先松开上次录制中按住的按键".into()));
                     return;
@@ -1169,6 +1177,7 @@ impl ThreadState {
             }
             BackendCommand::CancelRecording => self.cancel_recording(),
             BackendCommand::SetEnabled(enabled) => {
+                self.release_check = None;
                 if enabled && !self.screen_context_ready {
                     self.notify(BackendEvent::Error(
                         "显示器上下文不可用，无法重新启用监听；请重试或重建监听。".into(),
@@ -1473,6 +1482,7 @@ impl ThreadState {
     fn update_foreground_identity(&mut self, identity: foreground_context::Identity) {
         let notified = foreground_context::take_changed();
         if notified || identity.hwnd != self.foreground || identity.pid != self.foreground_pid {
+            self.release_check = None;
             self.counters.foreground_cancellations =
                 self.counters.foreground_cancellations.saturating_add(1);
             // 不把旧窗口的缓冲输入补发给新窗口。
@@ -1721,6 +1731,8 @@ impl ThreadState {
         let Some(kind) = kind else {
             return self.finish_decision(movement, None);
         };
+        // 包括同键重复。纯指针移动不会阻止复核键盘的残留状态。
+        self.release_check = None;
         // 在更新按住集合之前判定，确保“单独按下”只看此前已经按住的键。
         let panel_taken = self.panel_takes(kind);
         match kind {

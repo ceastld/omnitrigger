@@ -162,7 +162,10 @@ fn timing_row(label: &'static str, maximum_us: u64, slow: u64) -> Div {
 
 fn input_details(d: &ListenerDiagnostics, generation: u64) -> Div {
     details()
-        .child(row("监听编号", format!("#{generation}")))
+        .child(pair(
+            row("监听编号", format!("#{generation}")),
+            row("清理残留按键", thousands(d.recovered_buttons)),
+        ))
         .child(pair(
             row("外部模拟输入", thousands(d.external_injected)),
             row("自身补发", thousands(d.self_replayed)),

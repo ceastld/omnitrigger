@@ -514,6 +514,26 @@ impl Engine {
             Decision::default()
         }
     }
+
+    /// 平台在空闲时复核了整组按键均已松开。仅清理已放行的按压，不合成 Up，
+    /// 不触发动作，也不打断待补发的滚轮、已消费的按压或其释放收尾。
+    pub fn recover_released_buttons(&mut self, released: &BTreeSet<Button>) -> bool {
+        if released.is_empty()
+            || !self.pending.is_empty()
+            || self.pressed.len() != released.len()
+            || !self.pressed.iter().all(|(button, state)| {
+                released.contains(button)
+                    && matches!(state, PressState::Passed | PressState::Observed)
+            })
+        {
+            return false;
+        }
+        // Observed 可能还保留已恢复原功能的引导身份，一并结束。
+        self.cancel();
+        self.pressed.clear();
+        true
+    }
+
     /// 取消上下文并消费旧按压的后续释放；活动拖拽的终止事件与收尾决策同步返回。
     pub fn cancel(&mut self) -> Decision {
         self.ordinary_prefix_sessions.clear();
