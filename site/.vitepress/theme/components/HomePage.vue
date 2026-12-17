@@ -52,7 +52,8 @@ const anatomy = [
     items: [
       ['按下即触发', '按住最多 8 个前缀，再按目标键或滚轮方向'],
       ['长按', '50–10000ms，同一次按压只触发一次'],
-      ['快速拖拽', '4–500px、20–2000ms 的严格起步时窗'],
+      ['快速拖拽', '按下后在指定时间内移动到设定距离'],
+      ['鼠标手势', '按住鼠标键画出设定的轨迹'],
     ],
   },
   {
@@ -83,7 +84,7 @@ const tour = [
     tab: '触发器',
     title: '录制、检查、注册，一次完成',
     desc: '按住前缀再按目标键或滚轮，全部松开即完成录制。录完立即按注册规则检查，指出冲突的触发器，不覆盖原有绑定。',
-    points: ['组合以键帽显示，区分左右修饰键', '按下即触发、长按、快速拖拽三种方式', '本次运行的命中次数与最近时间'],
+    points: ['组合以键帽显示，区分左右修饰键', '支持按下、长按、快速拖拽和鼠标手势', '本次运行的命中次数与最近时间'],
     img: '/screenshots/triggers.webp',
     w: 1325,
     h: 1013,
@@ -187,10 +188,10 @@ const limits = [
 ]
 
 const privacy = [
-  '触发记录和输入诊断仅保留在本机。基础配置可选择同步到自建服务。',
   '全局监听只用于本机匹配与录制，触发记录和输入诊断只保留在进程内。',
   '配置保存为本地 JSON，默认位于 %LOCALAPPDATA%\\OmniTrigger。',
-  '只有在你安装截图插件时，才访问 GitHub 下载程序与运行依赖。',
+  '开启账号同步后，部分设置和基础触发器会同步到 Alinko 或你选择的自建服务。',
+  '应用会联网检查更新，安装扩展时也可能需要下载依赖。',
   '项目以 MIT 许可证开源，全部源码可以审阅。',
 ]
 </script>
@@ -205,9 +206,9 @@ const privacy = [
           <a class="pill" :href="withBase(`/docs/releases/v${version}`)">
             <span class="pill-dot" />v{{ version }} · Windows 预览版<span class="pill-link">发布说明 →</span>
           </a>
-          <h1>录下一个操作，<br /><span class="grad">它就是你的触发器</span></h1>
+          <h1>常用操作，<br /><span class="grad">按你的习惯触发</span></h1>
           <p class="lead">
-            OmniTrigger 统一录制、注册与管理键盘和鼠标组合。按住前缀再按一键、长按、快速拖拽、在屏幕边缘滚动——录下来，绑定提示、快捷键、本地步骤、程序脚本、浮动面板或动作轮盘。
+            OmniTrigger 是一款 Windows 键鼠快捷操作工具。你可以让右键长按打开当前应用的动作面板，快拖右键选择轮盘上的命令，或把鼠标移到屏幕顶部，滚动调节音量。
           </p>
 
           <div class="ticker" aria-live="off">
@@ -261,9 +262,9 @@ const privacy = [
       <div class="wrap">
         <header class="section-head">
           <p class="kicker">在浏览器里试一试</p>
-          <h2>前缀不会白白吃掉你的按键</h2>
+          <h2>短按、长按和快拖有什么区别？</h2>
           <p>
-            已注册的前缀按下时先暂存：组合命中就消费整次按压，不匹配或单独松开就回放原输入。同一个右键也能区分短按、快速拖拽和静止长按。下面是按文档语义编写的网页模拟。
+            先试试单按前缀键和按下组合的区别，再切换到鼠标演示，试试同一个右键怎样执行不同动作。以下演示仅在网页内模拟。
           </p>
         </header>
         <div class="demo-card">
@@ -397,7 +398,7 @@ const privacy = [
           </figure>
         </div>
         <p class="engine-foot">
-          三个 crate 各司其职：<code>omnitrigger-core</code> 无外部依赖，可在 Linux 上独立测试；<code>omnitrigger-windows</code> 隔离原生 API；<code>omnitrigger-app</code> 负责 GPUI 界面与动作分派。
+          输入核心 <code>omnitrigger-core</code> 无外部依赖，可在 Linux 上独立测试。Windows 适配层负责采集和补发输入，桌面应用负责界面与动作分派。
           <a :href="withBase('/docs/architecture')">工程架构 →</a>
         </p>
       </div>
@@ -407,8 +408,8 @@ const privacy = [
     <section class="section">
       <div class="wrap">
         <header class="section-head">
-          <p class="kicker">如实说明</p>
-          <h2>能做到的写清楚，做不到的也写清楚</h2>
+          <p class="kicker">使用前须知</p>
+          <h2>系统限制与数据隐私</h2>
         </header>
         <div class="honest">
           <div class="honest-col">

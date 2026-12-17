@@ -1,8 +1,6 @@
 # 工程架构
 
-界面遵循最少必要操作：安装类能力只提供一个安装入口，后台完成所需步骤；成功显示“已安装”，失败在原处提供重试。版本、路径、发布清单和注册过程由程序管理。
-
-OmniTrigger 是一个 Rust workspace，按输入匹配、Windows 能力、通用动作运行和桌面应用划分为四个 crate。当前应用面向 Windows；纯 Rust 核心不依赖 Windows API 或 GPUI，可以独立测试。功能入口见 [README](../README.md)，专题说明见[文档索引](README.md)。
+OmniTrigger 的 Windows 桌面应用使用 GPUI。输入核心独立于界面和 Windows API，可单独测试。工作区还包含动作运行时、Windows 适配层，以及可选的同步组件。使用方法见[功能指南](FEATURES.md)。
 
 ## 依赖与数据流
 
@@ -12,6 +10,9 @@ flowchart TB
     A --> C[omnitrigger-core：模型、校验与状态机]
     A --> X[omnitrigger-actions：动作契约、目录与运行时]
     W --> C
+    A --> S[omnitrigger-sync：同步模型与合并规则]
+    B[omnitrigger-sync-server：账号与同步服务] --> S
+    S --> C
 ```
 
 依赖保持单向：核心不能引用平台或应用，Windows crate 不引用 GPUI。应用保存动作参数和界面状态，核心只接收标准化输入、显式时间、屏幕上下文及 `TriggerSpec`，返回 `Decision`。
@@ -36,6 +37,8 @@ crates/
   omnitrigger-core/src/       输入模型、注册验证、状态机与录制器
   omnitrigger-windows/src/    Windows Hook、输入补发、窗口与系统能力
   omnitrigger-actions/       通用动作契约、包目录、执行服务与 JS 宿主
+  omnitrigger-sync/          客户端与服务端共用的同步模型和合并规则
+  omnitrigger-sync-server/   账号、设备会话与工作区存储
   omnitrigger-app/
     src/                     配置、GPUI 页面与动作执行器
     assets/                  图标源稿与构建时嵌入的 ICO
@@ -109,6 +112,10 @@ Hook 回调只做有界状态更新、匹配与排队。动作、磁盘、网络
 `ActionSpec::Invoke(ActionCall)` 是应用的通用扩展入口，保存包 ID、动作 ID、契约版本和 JSON 输入。`PackageCatalog` 读取本地包描述，`ActionService` 管理配额与调用生命周期，`RuntimeRegistry` 根据动作声明的运行时选择 `ActionRuntime`。当前 `NodeRuntime` 调用包内的 JS 默认导出，并接收版本化的结构化结果。
 
 此 crate 不依赖输入核心、Windows 适配层或 GPUI。新增 JS 业务只增加动作包；新增执行语言或图解释器则增加运行时适配器，绑定仍沿用同一调用结构。编辑器和执行器各有职责，流程图编辑器不作为统一动作接口的前置条件。清单、脚本 API、版本及边界见[动作包与 JavaScript 入口](ACTION_PACKAGES.md)。
+
+## 账号与配置同步
+
+桌面应用与同步服务都使用 `omnitrigger-sync` 的数据模型。同步组件依赖输入核心，核心本身不访问网络。自建服务 `omnitrigger-sync-server` 使用 SQLite 保存数据。同步仅覆盖部分设置和基础触发器，具体字段、冲突处理和部署方式见[账号与数据同步](ACCOUNT_WORKSPACE.md)。
 
 ## 修改从哪里开始
 

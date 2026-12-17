@@ -18,23 +18,24 @@ export const groups = [
     items: [
       ['docs/README.md', 'index', '文档首页'],
       ['docs/GETTING_STARTED.md', 'getting-started', '快速开始'],
-      ['docs/FEATURES.md', 'features', '当前功能与交互'],
-      ['docs/PRODUCT.md', 'product', '产品理念'],
+      ['docs/INSTALLATION.md', 'installation', '安装、托盘与更新'],
+      ['docs/FEATURES.md', 'features', '功能指南'],
     ],
   },
   {
     text: '触发与输入',
     items: [
-      ['docs/TRIGGER_PRESETS.md', 'trigger-presets', '触发预设、长按与快拖'],
+      ['docs/TRIGGER_PRESETS.md', 'trigger-presets', '触发预设与鼠标手势'],
       ['docs/POINTER_REGIONS.md', 'pointer-regions', '鼠标区域与系统调节'],
       ['docs/INPUT_SEMANTICS.md', 'input-semantics', '输入语义与边界'],
     ],
   },
   {
-    text: '面板与轮盘',
+    text: '面板、轮盘与搜索',
     items: [
       ['docs/TRIGGER_PANEL.md', 'trigger-panel', '浮动触发面板'],
       ['docs/RADIAL_WHEELS.md', 'radial-wheels', '自定义轮盘'],
+      ['docs/quick-search/README.md', 'quick-search/index', '快速搜索'],
     ],
   },
   {
@@ -43,32 +44,42 @@ export const groups = [
       ['docs/KEYBOARD_ACTIONS.md', 'keyboard-actions', '发送按键与快捷键'],
       ['docs/LOCAL_ACTIONS.md', 'local-actions', '本地步骤动作'],
       ['docs/COMMAND_ACTIONS.md', 'command-actions', '程序与脚本'],
-      ['docs/ACTION_PACKAGES.md', 'action-packages', '动作包与 JavaScript 入口'],
-      ['docs/WINDOW_ACTION_API.md', 'window-action-api', '窗口与指针脚本接口'],
-      ['docs/ACTIONS_SCOPE.md', 'actions-scope', '停止当前动作的其他调用'],
-      ['docs/ACTION_STATE.md', 'action-state', '当前动作的状态读写'],
-      ['docs/ACTION_VERSION_HINT.md', 'action-version-hint', '当前动作的版本提示'],
-      ['docs/SCRIPT_PROJECTS.md', 'script-projects', '脚本工程与 SDK 刷新'],
-      ['docs/PLUGIN_SYSTEM.md', 'plugin-system', '插件动作与快速绑定'],
+      ['docs/EXTENSIONS.md', 'extensions', '扩展与浏览器连接'],
     ],
   },
   {
     text: '配置与排查',
     items: [
+      ['docs/ACCOUNT_WORKSPACE.md', 'account-workspace', '账号与数据同步'],
       ['docs/CONFIGURATION.md', 'configuration', '配置文件与隐私'],
+      ['docs/TROUBLESHOOTING.md', 'troubleshooting', '输入诊断与常见问题'],
+      ['docs/COMMAND_LINE.md', 'command-line', '命令行参数'],
+    ],
+  },
+  {
+    text: '动作开发',
+    collapsed: true,
+    items: [
+      ['docs/PLUGIN_SYSTEM.md', 'plugin-system', '插件动作与快速绑定'],
+      ['docs/ACTION_PACKAGES.md', 'action-packages', '动作包与 JavaScript 入口'],
+      ['docs/WINDOW_ACTION_API.md', 'window-action-api', '窗口与指针脚本接口'],
+      ['docs/ACTIONS_SCOPE.md', 'actions-scope', '停止当前动作的其他调用'],
+      ['docs/ACTION_STATE.md', 'action-state', '当前动作的状态读写'],
+      ['docs/ACTION_VERSION_HINT.md', 'action-version-hint', '当前动作的版本提示'],
       ['docs/ACTION_MIGRATION.md', 'action-migration', '离线动作迁移评估'],
-      ['docs/TROUBLESHOOTING.md', 'troubleshooting', '并用其他工具与诊断'],
+      ['docs/SCRIPT_PROJECTS.md', 'script-projects', '脚本工程与 SDK 刷新'],
     ],
   },
   {
     text: '开发与发布',
+    collapsed: true,
     items: [
       ['docs/BUILDING.md', 'building', '从源码构建'],
       ['docs/LEGACY_UPGRADE.md', 'legacy-upgrade', '独立宿主升级与恢复'],
       ['docs/DESKTOP_SCRIPT_SMOKE.md', 'desktop-script-smoke', '桌面脚本效果验收'],
+      ['docs/PRODUCT.md', 'product', '产品理念与规划'],
       ['docs/ARCHITECTURE.md', 'architecture', '工程架构'],
       ['docs/PROFILES.md', 'profiles', '配置档与数据目录设计'],
-      ['docs/ACCOUNT_WORKSPACE.md', 'account-workspace', '账号与数据同步'],
       ['docs/BROWSER_EXTENSION.md', 'browser-extension', 'Chrome API 桥接扩展设计'],
       ['docs/EXECUTION_ARCHITECTURE.md', 'execution-architecture', '动作执行架构'],
       ['CONTRIBUTING.md', 'contributing', '贡献指南'],
@@ -76,6 +87,32 @@ export const groups = [
       ['docs/RELEASING.md', 'releasing', '开源与发布检查'],
       ['THIRD_PARTY_NOTICES.md', 'third-party-notices', '第三方通知'],
     ],
+  },
+  {
+    text: '快速搜索参考',
+    collapsed: true,
+    items: [
+      ['bindings', '触发器与动作'],
+      ['editing', '快捷键、历史与收藏'],
+      ['windows', '应用、窗口与设置'],
+      ['files', '文件搜索与预览'],
+      ['batch', '批量与多步处理'],
+      ['text', '文本与正则'],
+      ['links', '网址与路径'],
+      ['json', 'JSON、JSONL 与 TOML'],
+      ['csv', 'CSV 预览与筛选'],
+      ['csv-columns', 'CSV 列计算'],
+      ['csv-analysis', 'CSV 统计与合并'],
+      ['calendar', '日期与时长'],
+      ['timestamps', '时间戳与时区'],
+      ['units', '单位与颜色'],
+      ['developer', '进制、网段与标识符'],
+      ['calculator', '计算器与常用函数'],
+      ['fractions', '分数与区间'],
+      ['algebra', '方程与函数'],
+      ['geometry', '几何与矩阵'],
+      ['statistics', '统计与拟合'],
+    ].map(([slug, text]) => [`docs/quick-search/${slug}.md`, `quick-search/${slug}`, text]),
   },
 ]
 
@@ -101,14 +138,14 @@ function compareVersions(a, b) {
 }
 
 export function allGroups() {
-  return [...groups, { text: '发布说明', items: releasePages() }]
+  return [...groups, { text: '发布说明', collapsed: true, items: releasePages() }]
 }
 
 export function sidebar() {
   return allGroups().map((group) => ({
     text: group.text,
-    collapsed: false,
-    items: group.items.map(([, slug, text]) => ({ text, link: `/docs/${slug === 'index' ? '' : slug}` })),
+    collapsed: group.collapsed ?? false,
+    items: group.items.map(([, slug, text]) => ({ text, link: `/docs/${slug.replace(/(^|\/)index$/, '$1')}` })),
   }))
 }
 
@@ -130,9 +167,9 @@ function pageMap() {
 }
 
 function checkCoverage(map) {
-  const missing = readdirSync(resolve(repoDir, 'docs'))
+  const missing = ['docs', 'docs/quick-search']
+    .flatMap((dir) => readdirSync(resolve(repoDir, dir)).map((name) => `${dir}/${name}`))
     .filter((name) => name.endsWith('.md'))
-    .map((name) => `docs/${name}`)
     .filter((src) => !map.has(src))
   if (missing.length) {
     throw new Error(`以下文档未登记到文档站，请在 site/scripts/sync-docs.mjs 中加入：\n  ${missing.join('\n  ')}`)

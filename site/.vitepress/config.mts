@@ -7,7 +7,7 @@ const siteUrl = (process.env.SITE_URL ?? 'https://ceastld.github.io/omnitrigger/
 const base = process.env.SITE_BASE ?? new URL(siteUrl).pathname
 const version = workspaceVersion()
 const title = 'OmniTrigger'
-const description = '统一录制、注册与管理键盘和鼠标组合的 Rust 触发引擎。组合键、长按、快速拖拽与屏幕边角，绑定提示、快捷键、程序、浮动面板或动作轮盘。'
+const description = 'Windows 键鼠快捷操作工具。把组合键、鼠标手势和屏幕边缘滚动绑定到常用动作，按应用定制触发面板和轮盘。'
 
 syncDocs()
 if (process.argv.includes('dev') && !(globalThis as { __otDocsWatch?: boolean }).__otDocsWatch) {

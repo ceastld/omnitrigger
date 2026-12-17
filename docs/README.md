@@ -1,63 +1,47 @@
-# 文档索引
+# OmniTrigger 文档
 
-初次使用请从[快速开始](GETTING_STARTED.md)开始，了解下载、首次试用和命令行参数；项目概览见仓库 [README](../README.md)。项目处于早期开发阶段，API 与配置格式可能调整。
+第一次使用？从[快速开始](GETTING_STARTED.md)安装 Windows 预览版，试用自带组合，再录制第一个快捷键。也可以先在[网页演示](https://ceastld.github.io/omnitrigger/#try)里试试键盘前缀和右键拖动。
 
-## 开始
+[下载预览版](https://github.com/ceastld/omnitrigger/releases) · [功能指南](FEATURES.md) · [常见问题](TROUBLESHOOTING.md#常见问题) · [项目首页](../README.md)
 
-| 文档 | 内容 |
+## 设置键盘和鼠标
+
+| 想做什么 | 从这里开始 |
 | --- | --- |
-| [快速开始](GETTING_STARTED.md) | 系统要求、下载核验、首次试用、录制组合、截图插件与命令行参数。 |
-| [当前功能与交互](FEATURES.md) | 已实现功能、界面入口与交互细节。 |
-| [产品理念](PRODUCT.md) | 定位、以动作为中心的模型、多设备同步与外部调用规划，以及不做的事。 |
+| 把常用组合换成更顺手的按键 | [录制组合](GETTING_STARTED.md#录制自己的组合) · [发送按键与快捷键](KEYBOARD_ACTIONS.md) |
+| 让右键长按和快拖执行不同操作 | [触发预设](TRIGGER_PRESETS.md) · [鼠标手势](TRIGGER_PRESETS.md#鼠标手势) |
+| 鼠标停在屏幕边缘时滚动调节音量或亮度 | [鼠标区域与系统调节](POINTER_REGIONS.md) |
+| 按应用显示动作，或朝不同方向拖动选择 | [浮动触发面板](TRIGGER_PANEL.md) · [自定义轮盘](RADIAL_WHEELS.md) |
+| 限定组合在何处生效 | [应用集合与场景](CONFIGURATION.md#应用集合与场景) · [指针所在窗口](CONFIGURATION.md#指针窗口范围) |
+| 了解单按回放、冲突、重复与取消 | [输入语义与边界](INPUT_SEMANTICS.md) |
 
-## 触发与输入
+## 查找和执行动作
 
-| 文档 | 内容 |
+- 在主窗口按 `Ctrl+K` 打开[快速搜索](quick-search/README.md)。除了[查找触发器、运行动作](quick-search/bindings.md)，还可以[切换窗口](quick-search/windows.md)、[预览文件](quick-search/files.md)或[批量换算](quick-search/batch.md)。
+- 用[本地步骤](LOCAL_ACTIONS.md)组合按键、文字、剪贴板和等待，或[运行程序与脚本](COMMAND_ACTIONS.md)。
+- 查看[扩展与浏览器连接](EXTENSIONS.md)，按需启用截图、剪贴板和浏览器操作。
+
+## 安装、数据与排查
+
+| 问题 | 参考 |
 | --- | --- |
-| [触发预设、长按与快速拖拽](TRIGGER_PRESETS.md) | 预设参数、长按 / 拖拽共存、取消与耗时诊断。 |
-| [鼠标区域与系统调节](POINTER_REGIONS.md) | 屏幕边角、多屏外露边界、自定义矩形、音量与亮度。 |
-| [输入语义与边界](INPUT_SEMANTICS.md) | 前缀暂存与回放、组合匹配、冲突规则与系统限制。 |
+| 如何核验安装包、设置开机启动或升级？ | [安装、托盘与更新](INSTALLATION.md) |
+| 为什么没有触发？如何恢复监听？ | [输入诊断与常见问题](TROUBLESHOOTING.md) |
+| 配置存在哪里？怎样单独试用一份配置？ | [配置文件与隐私](CONFIGURATION.md) · [测试配置档](PROFILES.md#测试配置档) · [命令行参数](COMMAND_LINE.md) |
+| 哪些项目能跨设备同步？ | [账号登录、同步范围与自建服务](ACCOUNT_WORKSPACE.md) |
 
-## 面板、轮盘与动作
+## 动作开发
 
-| 文档 | 内容 |
+| 任务 | 参考 |
 | --- | --- |
-| [浮动触发面板](TRIGGER_PANEL.md) | 呼出、筛选、键盘导航、焦点和收起行为。 |
-| [自定义轮盘](RADIAL_WHEELS.md) | 轮盘编辑、多圈方位、应用覆盖、拖拽选择与配置。 |
-| [发送按键与快捷键](KEYBOARD_ACTIONS.md) | 快捷键配置、注入与目标窗口边界。 |
-| [本地步骤动作](LOCAL_ACTIONS.md) | 多步骤、文字、剪贴板、变量、等待和取消。 |
-| [程序与脚本](COMMAND_ACTIONS.md) | 程序参数、脚本解释器、外部动作和执行结果。 |
-| [当前动作的版本提示](ACTION_VERSION_HINT.md) | 当前调用的有界提示、作用域、UI与确认边界。 |
-| [当前动作的状态读写](ACTION_STATE.md) | session/durable、缺值、CAS 与提交边界。 |
-| [动作包与 JavaScript 入口](ACTION_PACKAGES.md) | 统一动作契约、本地动作包、JS 多步骤、输入参数与运行时扩展。 |
-| [插件动作与快速绑定](PLUGIN_SYSTEM.md) | 当前内置插件、依赖安装、共享设置和参数模型。 |
+| 创建第一个脚本 | [JavaScript 工程与 SDK](SCRIPT_PROJECTS.md) · [动作包与运行时](ACTION_PACKAGES.md) · [示例动作](../examples/actions/) |
+| 操作窗口、指针或浏览器 | [窗口与指针接口](WINDOW_ACTION_API.md) · [Chrome API 与连接器](BROWSER_EXTENSION.md) |
+| 管理多次调用 | [停止其他调用](ACTIONS_SCOPE.md) · [读写动作状态](ACTION_STATE.md) · [版本提示](ACTION_VERSION_HINT.md) |
+| 接入并验证动作 | [插件动作与快速绑定](PLUGIN_SYSTEM.md) · [桌面脚本验收](DESKTOP_SCRIPT_SMOKE.md) · [离线迁移评估](ACTION_MIGRATION.md) |
 
-## 配置与排查
+## 项目开发与发布
 
-| 文档 | 内容 |
-| --- | --- |
-| [配置文件与隐私](CONFIGURATION.md) | 配置位置、版本迁移与备份、外部程序运行方式和隐私边界。 |
-| [离线动作迁移评估](ACTION_MIGRATION.md) | 从本机快照筛选启用绑定与常用动作，记录转换结果和待核验语义。 |
-| [并用其他工具与诊断](TROUBLESHOOTING.md) | 与其他输入工具并用、输入诊断、重建监听和常见问题。 |
-
-可试用配置和脚本位于 [`examples/`](../examples/)。使用 `--config` 指向独立路径，或用 `--check-config` 先检查配置；检查命令不安装 Hook，也不执行动作。
-
-## 开发与发布
-
-| 文档 | 内容 |
-| --- | --- |
-| [从源码构建](BUILDING.md) | 构建、检查、真实 Hook 验证，以及主页与文档站。 |
-| [工程架构](ARCHITECTURE.md) | 四个 crate 的职责、关键模块、输入与动作数据流和修改定位。 |
-| [配置档与数据目录设计](PROFILES.md) | 数据根解析与打包应用重定向、持久测试配置档已实现；配置档切换、离线账号、单实例与自动备份仍是设计。 |
-| [账号与数据同步](ACCOUNT_WORKSPACE.md) | 自建账号服务、设备登录、基础设置和触发器同步。 |
-| [Chrome API 桥接扩展设计](BROWSER_EXTENSION.md) | 连接器一键安装、独立扩展发布，以及本地 RPC、JS Proxy、书签读取与后续设计。 |
-| [动作执行架构](EXECUTION_ARCHITECTURE.md) | 后台执行器、配额、目标身份、取消与回执。 |
-| [贡献指南](../CONTRIBUTING.md) | 开发环境、验证要求与提交规范。 |
-| [安全说明](../SECURITY.md) | 报告漏洞、运行权限与配置隐私。 |
-| [开源与发布检查](RELEASING.md) | 公开源码与分发 Windows 程序前的检查。 |
-| [v0.1.0 发布说明](releases/v0.1.0.md) | 首个 Windows x64 预览版的功能、运行前提和验证范围。 |
-| [v0.2.1 发布说明](releases/v0.2.1.md) | Windows 安装器、日常与测试入口和配置保留。 |
-| [第三方通知](../THIRD_PARTY_NOTICES.md) | 第三方依赖、插件和分发许可说明。 |
-| [MIT 许可证](../LICENSE) | 项目自身代码、文档与资源的许可。 |
-
-设计文档中明确标为未实现的扩展不属于当前功能；可运行入口以快速开始、项目 README 和实际命令行为为准。
+- [从源码构建](BUILDING.md) · [配置示例](../examples/) · [贡献指南](../CONTRIBUTING.md)
+- [工程架构](ARCHITECTURE.md) · [动作执行架构](EXECUTION_ARCHITECTURE.md) · [配置档与数据目录](PROFILES.md)
+- [产品理念与规划](PRODUCT.md) · [独立宿主升级与恢复](LEGACY_UPGRADE.md) · [发布流程](RELEASING.md) · [历次发布说明](https://github.com/ceastld/omnitrigger/releases)
+- [安全报告](../SECURITY.md) · [MIT 许可证](../LICENSE) · [第三方声明](../THIRD_PARTY_NOTICES.md)
