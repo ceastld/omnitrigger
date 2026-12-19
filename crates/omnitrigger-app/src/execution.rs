@@ -111,7 +111,7 @@ pub struct ExecutionEvent {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ExecutionOutcome {
-    HostReply(Result<(), String>),
+    HostReply(Result<&'static str, String>),
     ShortcutSent,
     WindowApplied,
     /// 独立 GUI 的终态只确认已创建进程，窗口是否已就绪由外部程序管理。
@@ -178,7 +178,10 @@ struct Request {
 }
 
 enum ExecutableAction {
-    EaClip(crate::eaclip::Verb, omnitrigger_windows::ScriptTarget),
+    Host(
+        &'static str,
+        Box<dyn FnOnce() -> Result<&'static str, String> + Send>,
+    ),
     Command(CommandAction),
     Launch(CommandAction),
     GuardedCommand(CommandAction, omnitrigger_windows::ShortcutTarget),
@@ -288,7 +291,12 @@ impl CommandExecutor {
         let original = omnitrigger_windows::ScriptTarget::capture(target)?;
         self.submit_request(
             id,
-            ExecutableAction::EaClip(verb, original),
+            ExecutableAction::Host(
+                "EaClip",
+                Box::new(move || {
+                    crate::eaclip::invoke(verb, original).map(|()| "EaClip 已接受窗口命令。")
+                }),
+            ),
             Some(crate::eaclip::GROUP.into()),
         )
     }
@@ -298,18 +306,24 @@ impl CommandExecutor {
         id: u64,
         plugin: crate::plugins::ResolvedPluginAction,
     ) -> Result<(), String> {
-        use crate::plugins::ProcessCompletion;
-        match plugin.completion {
-            ProcessCompletion::ProcessExit => {
-                self.submit_group(id, plugin.command, Some(plugin.group))
+        use crate::plugins::{ProcessCompletion, ResolvedRunner};
+        match plugin.runner {
+            ResolvedRunner::Skydive => self.submit_request(
+                id,
+                ExecutableAction::Host(
+                    "Skydive",
+                    Box::new(|| {
+                        crate::skydive::activate().map(|()| "Windows 已接受 Skydive 唤起请求。")
+                    }),
+                ),
+                Some(plugin.group),
+            ),
+            ResolvedRunner::Process(command, ProcessCompletion::ProcessExit) => {
+                self.submit_group(id, command, Some(plugin.group))
             }
-            ProcessCompletion::ProcessStarted => {
-                plugin.command.validate()?;
-                self.submit_request(
-                    id,
-                    ExecutableAction::Launch(plugin.command),
-                    Some(plugin.group),
-                )
+            ResolvedRunner::Process(command, ProcessCompletion::ProcessStarted) => {
+                command.validate()?;
+                self.submit_request(id, ExecutableAction::Launch(command), Some(plugin.group))
             }
         }
     }
@@ -646,15 +660,13 @@ fn run(requests: Receiver<Request>, events: SyncSender<ExecutionEvent>, stopping
                 }
             } else {
                 match request.action {
-                    ExecutableAction::EaClip(verb, target) => {
+                    ExecutableAction::Host(name, invoke) => {
                         // 冷启动可能等待宿主就绪；原有绑定和组配额一直保留至回执被读取。
                         let tx = events.clone();
                         match thread::Builder::new()
-                            .name("omnitrigger-eaclip".into())
+                            .name(format!("omnitrigger-{name}"))
                             .spawn(move || {
-                                let outcome = ExecutionOutcome::HostReply(crate::eaclip::invoke(
-                                    verb, target,
-                                ));
+                                let outcome = ExecutionOutcome::HostReply(invoke());
                                 let _ = tx.send(ExecutionEvent {
                                     id,
                                     invocation_id,
@@ -663,7 +675,7 @@ fn run(requests: Receiver<Request>, events: SyncSender<ExecutionEvent>, stopping
                             }) {
                             Ok(_) => continue,
                             Err(error) => ExecutionOutcome::Failed {
-                                message: format!("无法启动 EaClip 通信线程：{error}"),
+                                message: format!("无法启动 {name} 调用线程：{error}"),
                             },
                         }
                     }
@@ -895,6 +907,47 @@ mod tests {
     }
 
     #[test]
+    fn host_reserves_plugin_group_until_the_success_or_failure_is_read() {
+        let executor = CommandExecutor::new();
+        let submit = |id, reply| {
+            executor.submit_request(
+                id,
+                ExecutableAction::Host("Skydive", Box::new(move || reply)),
+                Some("skydive/open".into()),
+            )
+        };
+        for reply in [Ok("已接受"), Err("入口不可用".to_owned())] {
+            submit(1, reply.clone()).unwrap();
+            assert!(submit(2, Ok("重复")).is_err());
+            assert!(executor.is_plugin_running("skydive"));
+            assert_eq!(terminal(&executor, 1), ExecutionOutcome::HostReply(reply));
+            assert!(!executor.is_plugin_running("skydive"));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "需要已安装 Skydive 的交互桌面，实际唤起窗口"]
+    fn skydive_activation_smoke() {
+        use crate::plugins::{PluginActionRef, Plugins};
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("bindings.json");
+        let plugins = Plugins::load(&config)
+            .unwrap()
+            .set_skydive_enabled(&config, true)
+            .unwrap();
+        let action = plugins.resolve(&PluginActionRef::skydive()).unwrap();
+        let executor = CommandExecutor::new();
+        executor.submit_plugin(1, action).unwrap();
+        assert_eq!(
+            terminal(&executor, 1),
+            ExecutionOutcome::HostReply(Ok("Windows 已接受 Skydive 唤起请求。"))
+        );
+        assert!(!executor.is_plugin_running("skydive"));
+        assert!(!config.exists());
+    }
+
+    #[test]
     fn inspector_launch_releases_group_before_gui_exit_and_reports_spawn_failure() {
         let executor = CommandExecutor::new();
         let dir = tempfile::tempdir().unwrap();
@@ -905,9 +958,11 @@ mod tests {
             executor.submit_plugin(
                 7,
                 crate::plugins::ResolvedPluginAction {
-                    command,
+                    runner: crate::plugins::ResolvedRunner::Process(
+                        command,
+                        crate::plugins::ProcessCompletion::ProcessStarted,
+                    ),
                     group: group.into(),
-                    completion: crate::plugins::ProcessCompletion::ProcessStarted,
                     plugin_version: "1.0.0".into(),
                 },
             )

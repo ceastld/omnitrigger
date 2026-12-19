@@ -152,6 +152,7 @@ impl Workspace {
         let action_cards: Vec<_> = actions.into_iter().enumerate().map(|(index, action)| {
         let reference = action.reference;
         let inspector = reference.plugin_id == INSPECTOR.id;
+        let skydive = reference.plugin_id == crate::skydive::ID;
         let (glyph, tint) = crate::action_look(&ActionSpec::Plugin(reference.clone()));
         let reason = self.action_unavailable_reason(&ActionSpec::Plugin(reference.clone()));
         let eaclip = reference.plugin_id == crate::eaclip::ID;
@@ -201,7 +202,7 @@ impl Workspace {
                         action.description
                     }),
             )
-            .when_some(reason.filter(|_| !inspector || self.plugin_settings_error.is_some()), |el, reason| {
+            .when_some(reason.filter(|_| !(inspector || skydive) || self.plugin_settings_error.is_some()), |el, reason| {
                 el.child(
                     notice(reason).child(
                         small(button(
@@ -232,6 +233,7 @@ impl Workspace {
                     .when(inspector, |el| {
                         el.child(self.inspector_button(ready, cx))
                     })
+                    .when(skydive, |el| el.child(self.skydive_button(ready, cx)))
                     .when(eaclip && ready, |el| {
                         let run = reference.clone();
                         el.child(small(button(
@@ -253,7 +255,7 @@ impl Workspace {
                             } else {
                                 "设置触发"
                             },
-                            if inspector { Tone::Secondary } else { Tone::Primary },
+                            if inspector || skydive { Tone::Secondary } else { Tone::Primary },
                             !self.recording,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| this.choose_plugin_action(reference.clone(), action.title.clone(), cx))),
@@ -328,7 +330,9 @@ impl Workspace {
                 Tone::Primary,
                 available,
             )
-            .on_click(cx.listener(|this, _, _, cx| this.open_inspector(cx)))
+            .on_click(
+                cx.listener(|this, _, _, cx| this.preview_plugin(PluginActionRef::inspector(), cx)),
+            )
         } else {
             icon_button(
                 "install-inspector",
@@ -347,6 +351,91 @@ impl Workspace {
             )
             .on_click(cx.listener(|this, _, _, cx| this.install_inspector(cx)))
         }
+    }
+
+    fn skydive_button(&self, ready: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let enabled = self.plugins.skydive_enabled();
+        let (glyph, label) = if ready {
+            (Icon::Play, "唤起")
+        } else if enabled {
+            (Icon::Refresh, "重新检测")
+        } else {
+            (Icon::Bolt, "启用")
+        };
+        icon_button(
+            "skydive-action",
+            glyph,
+            label,
+            Tone::Primary,
+            !self.recording
+                && self.plugin_settings_error.is_none()
+                && !self.executor.is_plugin_running(crate::skydive::ID)
+                && (ready || self.install_events.is_none()),
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if ready {
+                this.preview_plugin(PluginActionRef::skydive(), cx);
+            } else {
+                this.save_skydive_settings(true, cx);
+            }
+        }))
+    }
+
+    fn skydive_card(&self, cx: &mut Context<Self>) -> Div {
+        let reference = PluginActionRef::skydive();
+        let reason = self.action_unavailable_reason(&ActionSpec::Plugin(reference.clone()));
+        let ready = reason.is_none();
+        let enabled = self.plugins.skydive_enabled();
+        extension_card(
+            Icon::Bolt,
+            theme::VIOLET,
+            "Skydive",
+            "唤起本机 Codex 的 Skydive 窗口。启用时只检查开始菜单入口。",
+            self.skydive_button(ready, cx),
+        )
+        .when_some(reason.filter(|_| enabled), |el, reason| {
+            el.child(notice(reason))
+        })
+        .when(enabled, |el| {
+            el.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .when(ready, |el| {
+                        el.child(status_pill("已启用", theme::ACCENT)).child(
+                            small(button(
+                                "bind-skydive",
+                                "设置触发",
+                                Tone::Ghost,
+                                !self.recording,
+                            ))
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.choose_plugin_action(
+                                        reference.clone(),
+                                        "唤起 Skydive".into(),
+                                        cx,
+                                    );
+                                },
+                            )),
+                        )
+                    })
+                    .child(
+                        small(button(
+                            "disable-skydive",
+                            "停用",
+                            Tone::Ghost,
+                            !self.recording
+                                && self.install_events.is_none()
+                                && !self.executor.is_plugin_running(crate::skydive::ID),
+                        ))
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.save_skydive_settings(false, cx)),
+                        ),
+                    ),
+            )
+        })
     }
 
     /// 扩展页：浏览器连接器、插件与本地动作包的安装和状态集中在此。
@@ -554,6 +643,7 @@ impl Workspace {
             .children(self.render_banner(cx))
             .child(self.render_browser_connector(cx))
             .child(self.eaclip_card(cx))
+            .child(self.skydive_card(cx))
             .child(raishot)
             .child(inspector)
             .when(

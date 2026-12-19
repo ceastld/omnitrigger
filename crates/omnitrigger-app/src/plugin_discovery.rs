@@ -315,7 +315,10 @@ mod tests {
         let capture = plugins
             .resolve(&crate::plugins::PluginActionRef::raishot_capture())
             .unwrap();
-        assert_eq!(Path::new(&capture.command.program), cli);
+        let crate::plugins::ResolvedRunner::Process(command, _) = capture.runner else {
+            panic!("RaiShot 应解析为进程动作");
+        };
+        assert_eq!(Path::new(&command.program), cli);
         let shared = directory.parent().unwrap().to_owned();
         assert_eq!(find_in(&[], None, &[shared]).unwrap().cli, cli);
     }

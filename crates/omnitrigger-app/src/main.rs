@@ -89,6 +89,7 @@ mod selected_text_helper;
 mod service;
 mod settings;
 mod shortcut;
+mod skydive;
 mod smooth_scroll;
 mod sync_client;
 mod sync_ui;
@@ -504,6 +505,9 @@ fn action_detail(action: &ActionSpec) -> String {
         ActionSpec::Plugin(reference) if reference.plugin_id == "raishot" => {
             "RaiShot · 插件动作".into()
         }
+        ActionSpec::Plugin(reference) if reference.plugin_id == skydive::ID => {
+            "Skydive · 插件动作".into()
+        }
         ActionSpec::Plugin(reference) if reference.plugin_id == plugin_install::INSPECTOR.id => {
             "剪贴板查看器 · 插件动作".into()
         }
@@ -664,6 +668,9 @@ fn action_look(action: &ActionSpec) -> (Icon, u32) {
         ActionSpec::Command(_) => (Icon::Terminal, theme::RECORD),
         ActionSpec::Plugin(reference) if reference.plugin_id == plugin_install::INSPECTOR.id => {
             (Icon::Clipboard, theme::ACCENT_2)
+        }
+        ActionSpec::Plugin(reference) if reference.plugin_id == skydive::ID => {
+            (Icon::Bolt, theme::VIOLET)
         }
         ActionSpec::Plugin(reference) if reference.plugin_id == eaclip::ID => (
             if reference.action_id == eaclip::Verb::SearchToggle.id() {
@@ -2035,7 +2042,7 @@ impl Workspace {
                 &event,
             );
             let (text, failed) = match event.outcome {
-                ExecutionOutcome::HostReply(Ok(())) => ("EaClip 已接受窗口命令。".into(), false),
+                ExecutionOutcome::HostReply(Ok(message)) => (message.into(), false),
                 ExecutionOutcome::HostReply(Err(message)) => {
                     self.plugins.refresh_availability();
                     self.sync_bindings();
@@ -4641,6 +4648,7 @@ impl Workspace {
 
     fn refresh_plugins(&mut self, cx: &mut Context<Self>) {
         if self.install_events.is_some()
+            || self.executor.is_plugin_running(skydive::ID)
             || self.executor.is_plugin_running("raishot")
             || self
                 .executor
@@ -4712,10 +4720,24 @@ impl Workspace {
         self.apply_plugin_settings(result, "剪贴板查看器", enabled, cx);
     }
 
-    fn open_inspector(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.draft_id(None) {
-            self.dispatch_action(id, ActionSpec::Plugin(PluginActionRef::inspector()), cx);
+    fn preview_plugin(&mut self, reference: PluginActionRef, cx: &mut Context<Self>) {
+        if self.recording {
+            return;
         }
+        if let Some(id) = self.draft_id(None) {
+            self.dispatch_action(id, ActionSpec::Plugin(reference), cx);
+        }
+    }
+
+    fn save_skydive_settings(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.recording || self.executor.is_plugin_running(skydive::ID) {
+            return;
+        }
+        let result = self
+            .plugins
+            .set_skydive_enabled(&settings::path(), enabled)
+            .map_err(|error| error.to_string());
+        self.apply_plugin_settings(result, "Skydive", enabled, cx);
     }
 
     fn install_raishot(&mut self, cx: &mut Context<Self>) {

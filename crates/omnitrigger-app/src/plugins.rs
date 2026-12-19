@@ -2,6 +2,7 @@
 use crate::eaclip::{self, Verb};
 use crate::execution::CommandAction;
 use crate::plugin_install::INSPECTOR;
+use crate::skydive;
 use omnitrigger_core::{Activation, Button, Engine, MouseButton, TriggerSpec, WheelDirection};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,6 +13,10 @@ use std::{
 };
 
 const RAISHOT_MANIFEST: &str = include_str!("../plugins/raishot.json");
+static SKYDIVE_MANIFEST: std::sync::LazyLock<PluginManifest> = std::sync::LazyLock::new(|| {
+    PluginManifest::decode_for(include_str!("../plugins/skydive.json"), skydive::ID)
+        .expect("内置 Skydive 清单必须有效")
+});
 static EACLIP_MANIFEST: std::sync::LazyLock<PluginManifest> = std::sync::LazyLock::new(|| {
     PluginManifest::decode_for(include_str!("../plugins/eaclip.json"), eaclip::ID)
         .expect("内置 EaClip 清单必须有效")
@@ -47,6 +52,10 @@ impl PluginActionRef {
     }
     pub fn inspector() -> Self {
         INSPECTOR_MANIFEST.reference(&INSPECTOR_MANIFEST.actions[0])
+    }
+
+    pub fn skydive() -> Self {
+        SKYDIVE_MANIFEST.reference(&SKYDIVE_MANIFEST.actions[0])
     }
 
     #[cfg(test)]
@@ -99,6 +108,7 @@ pub enum PluginError {
     ProgramMissing(String),
     InspectorUnavailable(String),
     EaClipUnavailable(String),
+    SkydiveUnavailable(String),
     ActionMissing(String),
     IncompatibleVersion,
     InvalidParameters(String),
@@ -117,6 +127,7 @@ impl PluginError {
             Self::ProgramMissing(_) => "program_missing",
             Self::InspectorUnavailable(_) => "inspector_unavailable",
             Self::EaClipUnavailable(_) => "eaclip_unavailable",
+            Self::SkydiveUnavailable(_) => "skydive_unavailable",
             Self::ActionMissing(_) => "action_missing",
             Self::IncompatibleVersion => "incompatible_version",
             Self::InvalidParameters(_) => "invalid_parameters",
@@ -133,6 +144,7 @@ impl fmt::Display for PluginError {
             Self::PluginMissing(id) => write!(formatter, "插件 {id} 不可用，请安装对应适配。"),
             Self::Disabled => formatter.write_str("插件尚未启用，请在“扩展”页启用。"),
             Self::EaClipUnavailable(reason) => write!(formatter, "EaClip 不可用，{reason}"),
+            Self::SkydiveUnavailable(reason) => formatter.write_str(reason),
             Self::InspectorUnavailable(reason) => {
                 write!(formatter, "剪贴板查看器不可用，{reason}请重新启用。")
             }
@@ -159,10 +171,15 @@ impl std::error::Error for PluginError {}
 
 #[derive(Clone, Debug)]
 pub struct ResolvedPluginAction {
-    pub command: CommandAction,
-    pub completion: ProcessCompletion,
+    pub runner: ResolvedRunner,
     pub group: String,
     pub plugin_version: String,
+}
+
+#[derive(Clone, Debug)]
+pub enum ResolvedRunner {
+    Process(CommandAction, ProcessCompletion),
+    Skydive,
 }
 
 /// 从同一份已验证清单生成动作库，显示名不参与动作身份匹配。
@@ -181,6 +198,7 @@ pub struct Plugins {
     manifest: Result<PluginManifest, PluginError>,
     available: Result<(), PluginError>,
     inspector_available: Result<(), PluginError>,
+    skydive_available: Result<(), PluginError>,
     eaclip_version: Result<semver::Version, PluginError>,
 }
 
@@ -201,6 +219,12 @@ struct PluginSettings {
         skip_serializing_if = "std::ops::Not::not"
     )]
     eaclip_enabled: bool,
+    #[serde(
+        default,
+        rename = "skydiveEnabled",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    skydive_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     legacy: Option<LegacySettings>,
 }
@@ -227,6 +251,7 @@ impl Default for Plugins {
                 version: 1,
                 inspector_enabled: false,
                 eaclip_enabled: false,
+                skydive_enabled: false,
                 legacy: None,
                 raishot: RaiShotSettings {
                     enabled: true,
@@ -237,6 +262,7 @@ impl Default for Plugins {
             manifest: PluginManifest::decode(RAISHOT_MANIFEST),
             available: Err(PluginError::PathNotConfigured),
             inspector_available: Err(PluginError::Disabled),
+            skydive_available: Err(PluginError::Disabled),
             eaclip_version: Err(PluginError::Disabled),
         };
         plugins.refresh();
@@ -402,6 +428,34 @@ impl Plugins {
         self.settings.inspector_enabled
     }
 
+    pub fn skydive_enabled(&self) -> bool {
+        self.settings.skydive_enabled
+    }
+
+    pub fn set_skydive_enabled(&self, config: &Path, enabled: bool) -> Result<Self, PluginError> {
+        Self::edit_settings(config, |latest| {
+            if self.skydive_enabled() != latest.skydive_enabled() {
+                return Err(PluginError::Settings(
+                    "Skydive 设置已变更，请刷新后重试。".into(),
+                ));
+            }
+            latest.settings.skydive_enabled = enabled;
+            latest.refresh_skydive();
+            if enabled {
+                latest.skydive_available.clone()?;
+            }
+            Ok(())
+        })
+    }
+
+    fn refresh_skydive(&mut self) {
+        self.skydive_available = if self.skydive_enabled() {
+            skydive::check().map_err(PluginError::SkydiveUnavailable)
+        } else {
+            Err(PluginError::Disabled)
+        };
+    }
+
     pub fn set_inspector_enabled(&self, config: &Path, enabled: bool) -> Result<Self, PluginError> {
         Self::edit_settings(config, |latest| {
             if self.inspector_enabled() != latest.inspector_enabled() {
@@ -480,6 +534,7 @@ impl Plugins {
 
     /// 程序启动失败时仅重查当前适配快照，避免运行中的其他动作切换清单。
     pub fn refresh_availability(&mut self) {
+        self.refresh_skydive();
         self.eaclip_version = if self.eaclip_enabled() {
             eaclip::installed().map_err(PluginError::EaClipUnavailable)
         } else {
@@ -513,6 +568,7 @@ impl Plugins {
             .iter()
             .chain(std::iter::once(&*INSPECTOR_MANIFEST))
             .chain(std::iter::once(&*EACLIP_MANIFEST))
+            .chain(std::iter::once(&*SKYDIVE_MANIFEST))
             .flat_map(|manifest| {
                 manifest
                     .actions
@@ -537,10 +593,10 @@ impl Plugins {
             return self.eaclip_verb(reference, false).map(drop);
         }
         self.definition(reference)?;
-        if reference.plugin_id == INSPECTOR.id {
-            self.inspector_available.clone()
-        } else {
-            self.available.clone()
+        match reference.plugin_id.as_str() {
+            skydive::ID => self.skydive_available.clone(),
+            id if id == INSPECTOR.id => self.inspector_available.clone(),
+            _ => self.available.clone(),
         }
     }
 
@@ -587,9 +643,28 @@ impl Plugins {
         reference: &PluginActionRef,
     ) -> Result<ResolvedPluginAction, PluginError> {
         let (manifest, action) = self.definition(reference)?;
-        let Runner::Process(runner) = &action.runner else {
-            return Err(PluginError::InvalidReference);
+        let runner = match &action.runner {
+            Runner::Skydive {} => {
+                self.skydive_available.clone()?;
+                ResolvedRunner::Skydive
+            }
+            Runner::Process(runner) => {
+                ResolvedRunner::Process(self.resolve_process(manifest, runner)?, runner.completion)
+            }
+            Runner::EaClip { .. } => return Err(PluginError::InvalidReference),
         };
+        Ok(ResolvedPluginAction {
+            runner,
+            group: format!("{}/{}", manifest.id, action.concurrency.group),
+            plugin_version: manifest.version.clone(),
+        })
+    }
+
+    fn resolve_process(
+        &self,
+        manifest: &PluginManifest,
+        runner: &ProcessRunner,
+    ) -> Result<CommandAction, PluginError> {
         let program = if manifest.id == INSPECTOR.id {
             self.inspector_program()?
                 .into_os_string()
@@ -616,12 +691,7 @@ impl Plugins {
                 .collect(),
         };
         command.validate().map_err(PluginError::InvalidParameters)?;
-        Ok(ResolvedPluginAction {
-            command,
-            completion: runner.completion,
-            group: format!("{}/{}", manifest.id, action.concurrency.group),
-            plugin_version: manifest.version.clone(),
-        })
+        Ok(command)
     }
 
     fn definition(
@@ -633,6 +703,7 @@ impl Plugins {
             "raishot" => self.manifest.as_ref().map_err(Clone::clone)?,
             id if id == INSPECTOR.id => &*INSPECTOR_MANIFEST,
             eaclip::ID => &*EACLIP_MANIFEST,
+            skydive::ID => &*SKYDIVE_MANIFEST,
             _ => return Err(PluginError::PluginMissing(reference.plugin_id.clone())),
         };
         let action = manifest
@@ -836,6 +907,7 @@ struct ActionDefinition {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Runner {
     Process(ProcessRunner),
+    Skydive {},
     #[serde(rename = "eaclip")]
     EaClip {
         verb: Verb,
@@ -1001,6 +1073,7 @@ impl PluginManifest {
                 Some(("installedProgram", ProcessCompletion::ProcessStarted))
             }
             [] if expected_id == eaclip::ID && manifest.actions.len() == 2 => None,
+            [] if expected_id == skydive::ID && manifest.actions.len() == 1 => None,
             _ => {
                 return Err(PluginError::InvalidManifest(
                     "程序路径设置不符合适配契约。".into(),
@@ -1018,7 +1091,10 @@ impl PluginManifest {
                         && runner.args.len() <= 128
                         && runner.args.iter().all(|arg| !arg.literal.contains('\0'))
                 }
-                (Runner::EaClip { verb }, None) => {
+                (Runner::Skydive {}, None) if expected_id == skydive::ID => {
+                    action.id == "open" && action.concurrency.group == "open"
+                }
+                (Runner::EaClip { verb }, None) if expected_id == eaclip::ID => {
                     action.id == verb.id() && action.concurrency.group == "window"
                 }
                 _ => false,
@@ -1095,7 +1171,7 @@ mod tests {
         let config_path = directory.join("bindings.json");
         let mut plugins = Plugins::load(&config_path).unwrap();
         let catalogue = plugins.catalogue();
-        assert_eq!(catalogue.len(), 5);
+        assert_eq!(catalogue.len(), 6);
         assert_eq!(catalogue[2].reference, PluginActionRef::inspector());
         assert_eq!(catalogue[0].reference, PluginActionRef::raishot_capture());
         assert_eq!(catalogue[0].plugin_name, "RaiShot");
@@ -1115,12 +1191,13 @@ mod tests {
         plugins
             .configure_raishot(executable.to_string_lossy().into_owned(), true)
             .unwrap();
+        let ResolvedRunner::Process(command, _) =
+            plugins.resolve(&catalogue[1].reference).unwrap().runner
+        else {
+            panic!("RaiShot 应解析为进程动作");
+        };
         assert_eq!(
-            plugins
-                .resolve(&catalogue[1].reference)
-                .unwrap()
-                .command
-                .args,
+            command.args,
             ["--capture", "literal $(not-a-shell) & 中文 参数"]
         );
         assert_eq!(
@@ -1137,10 +1214,10 @@ mod tests {
         plugins
             .configure_raishot(executable.to_string_lossy().into_owned(), true)
             .unwrap();
-        assert_eq!(plugins.catalogue().len(), 5);
+        assert_eq!(plugins.catalogue().len(), 6);
         plugins.refresh();
         assert!(plugins.raishot_error().is_some());
-        assert_eq!(plugins.catalogue().len(), 3);
+        assert_eq!(plugins.catalogue().len(), 4);
         assert_eq!(
             plugins.catalogue()[0].reference,
             PluginActionRef::inspector()
@@ -1149,7 +1226,7 @@ mod tests {
         // 删除自定义清单恢复内置目录，原引用仍保留且明确报告缺失动作。
         std::fs::remove_file(path).unwrap();
         plugins.refresh();
-        assert_eq!(plugins.catalogue().len(), 4);
+        assert_eq!(plugins.catalogue().len(), 5);
         assert!(matches!(
             plugins.availability(&catalogue[1].reference),
             Err(PluginError::ActionMissing(_))
@@ -1331,6 +1408,94 @@ mod tests {
     }
 
     #[test]
+    fn skydive_only_accepts_the_builtin_open_action_and_original_shortcut_draft() {
+        let plugins = Plugins::default();
+        let mut reference = PluginActionRef::skydive();
+        assert!(plugins
+            .catalogue()
+            .iter()
+            .any(|item| item.reference == reference && item.title == "唤起 Skydive"));
+        assert_eq!(plugins.availability(&reference), Err(PluginError::Disabled));
+        assert_eq!(
+            plugins.resolve(&reference).unwrap_err(),
+            PluginError::Disabled
+        );
+        assert_eq!(
+            plugins.concurrency_group(&reference).as_deref(),
+            Some("skydive/open")
+        );
+        let draft = plugins.default_trigger(&reference, 37).unwrap();
+        assert_eq!(draft.id, 37);
+        assert_eq!(draft.held, [Button::Key(0xa2), Button::Key(0xa4)]);
+        assert_eq!(draft.activation, Activation::Press(Button::Key(0x53)));
+        reference.parameters.insert("appId".into(), "other".into());
+        assert!(matches!(
+            plugins.resolve(&reference),
+            Err(PluginError::InvalidParameters(_))
+        ));
+        reference.parameters.clear();
+        reference.action_version += 1;
+        assert_eq!(
+            plugins.resolve(&reference).unwrap_err(),
+            PluginError::IncompatibleVersion
+        );
+        reference.action_id = "run".into();
+        assert!(matches!(
+            plugins.availability(&reference),
+            Err(PluginError::ActionMissing(_))
+        ));
+
+        let text = include_str!("../plugins/skydive.json");
+        assert!(PluginManifest::decode(text).is_err());
+        let mut manifest: serde_json::Value = serde_json::from_str(text).unwrap();
+        for runner in [
+            serde_json::json!({"kind":"skydive", "appId":"other"}),
+            serde_json::json!({"kind":"eaclip", "verb":"clip-toggle"}),
+            serde_json::json!({"kind":"process"}),
+        ] {
+            manifest["actions"][0]["runner"] = runner;
+            assert!(PluginManifest::decode_for(&manifest.to_string(), skydive::ID).is_err());
+        }
+    }
+
+    #[test]
+    fn skydive_preserves_settings_and_bindings_when_unavailable_or_disabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("bindings.json");
+        let stale = Plugins::load(&config).unwrap();
+        let mut plugins = stale.clone();
+        plugins.configure_legacy_enabled(true);
+        plugins.settings.skydive_enabled = true;
+        plugins.save(&config).unwrap();
+        let mut loaded = Plugins::load(&config).unwrap();
+        assert!(loaded.skydive_enabled());
+        assert!(matches!(
+            stale.set_skydive_enabled(&config, true),
+            Err(PluginError::Settings(_))
+        ));
+        let reference = PluginActionRef::skydive();
+        // 模拟安装、卸载后的两个检测快照，测试环境无需安装 Codex。
+        loaded.skydive_available = Ok(());
+        loaded.availability(&reference).unwrap();
+        let action = loaded.resolve(&reference).unwrap();
+        assert_eq!(action.group, "skydive/open");
+        assert!(matches!(action.runner, ResolvedRunner::Skydive));
+        let missing = PluginError::SkydiveUnavailable("入口已移除".into());
+        loaded.skydive_available = Err(missing.clone());
+        assert_eq!(loaded.availability(&reference), Err(missing.clone()));
+        assert_eq!(loaded.resolve(&reference).unwrap_err(), missing);
+        loaded.set_skydive_enabled(&config, false).unwrap();
+        let disabled = Plugins::load(&config).unwrap();
+        assert!(disabled.legacy_enabled());
+        assert!(!disabled.skydive_enabled());
+        assert_eq!(
+            disabled.availability(&reference),
+            Err(PluginError::Disabled)
+        );
+        assert!(!config.exists());
+    }
+
+    #[test]
     fn inspector_contract_is_independent_and_disabled_without_explicit_enable() {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("bindings.json");
@@ -1433,10 +1598,14 @@ mod tests {
         assert_eq!(std::fs::read(&settings).unwrap(), saved.as_bytes());
         assert!(loaded.availability(&reference).is_ok());
         let resolved = loaded.resolve(&reference).unwrap();
-        assert_eq!(resolved.command.program, executable.to_string_lossy());
-        assert_eq!(resolved.command.args, ["--capture"]);
+        let ResolvedRunner::Process(command, ProcessCompletion::ProcessExit) = resolved.runner
+        else {
+            panic!("RaiShot 应等待 CLI 退出");
+        };
+        assert_eq!(command.program, executable.to_string_lossy());
+        assert_eq!(command.args, ["--capture"]);
         assert_eq!(
-            resolved.command.working_directory.as_deref(),
+            command.working_directory.as_deref(),
             Some(directory.to_str().unwrap())
         );
         assert_eq!(resolved.group, "raishot/capture");

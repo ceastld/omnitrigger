@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "hostApiVersion": 1,
+  "id": "skydive",
+  "version": "1.0.0",
+  "name": "Skydive",
+  "description": "唤起 Codex 随附的 Skydive 窗口",
+  "settings": [],
+  "actions": [
+    {
+      "id": "open",
+      "version": 1,
+      "title": "唤起 Skydive",
+      "description": "打开本机 Codex 的 Skydive 窗口，无需填写安装路径。",
+      "parameters": [],
+      "defaultTrigger": {
+        "held": [ { "kind": "key", "value": 162 }, { "kind": "key", "value": 164 } ],
+        "activation": { "kind": "press", "value": { "kind": "key", "value": 83 } }
+      },
+      "runner": { "kind": "skydive" },
+      "concurrency": { "group": "open", "maxRunning": 1, "onBusy": "reject" },
+      "effects": ["open_window"]
+    }
+  ]
+}

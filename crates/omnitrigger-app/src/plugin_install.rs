@@ -101,7 +101,10 @@ pub(super) fn capture_result_program(config: &Path) -> Result<PathBuf, String> {
             parameters: Default::default(),
         })
         .map_err(|_| "RaiShot未启用或路径不可用")?;
-    discovery::inspect_result_cli(Path::new(&resolved.command.program))
+    let crate::plugins::ResolvedRunner::Process(command, _) = resolved.runner else {
+        return Err("RaiShot 动作缺少程序入口".into());
+    };
+    discovery::inspect_result_cli(Path::new(&command.program))
         .map(|installed| installed.cli)
         .ok_or_else(|| "RaiShot完整安装或安全console入口不可用".into())
 }

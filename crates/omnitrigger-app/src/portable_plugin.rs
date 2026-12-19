@@ -273,9 +273,12 @@ mod tests {
         let enabled = Plugins::load(&path).unwrap();
         enabled.availability(&reference).unwrap();
         let resolved = enabled.resolve(&reference).unwrap();
-        assert_eq!(Path::new(&resolved.command.program), program);
-        assert!(resolved.command.args.is_empty());
-        assert_eq!(resolved.completion, ProcessCompletion::ProcessStarted);
+        let crate::plugins::ResolvedRunner::Process(command, completion) = resolved.runner else {
+            panic!("剪贴板查看器应解析为进程动作");
+        };
+        assert_eq!(Path::new(&command.program), program);
+        assert!(command.args.is_empty());
+        assert_eq!(completion, ProcessCompletion::ProcessStarted);
         let disabled = enabled.set_inspector_enabled(&path, false).unwrap();
         assert!(disabled.resolve(&reference).is_err());
         assert!(!path.exists());
